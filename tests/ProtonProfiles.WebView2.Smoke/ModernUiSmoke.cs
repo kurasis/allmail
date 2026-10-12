@@ -298,12 +298,54 @@ internal static class ModernUiSmoke
         Require(savedPlacement==beforeClosing && repository.Get(original!.Id)!.WindowBounds is not null,"global and per-profile placement save");
         var reopened=new MainWindow(paths,repository,catalog,credentials,permissions,runtimeVersion,updater) { ShowInTaskbar=false };
         reopened.Initialize(engine);
-        try { reopened.Show();await Layout(reopened);var area=SystemParameters.WorkArea;var fitted=WindowPlacementStore.Fit(savedPlacement,new(area.Left,area.Top,area.Width,area.Height,false),reopened.MinWidth,reopened.MinHeight);Require(reopened.Width==fitted.Width&&reopened.Height==fitted.Height&&reopened.Left==fitted.Left&&reopened.Top==fitted.Top,"placement restore fits visible desktop"); }
+        try
+        {
+            reopened.Show(); await Layout(reopened);
+            var area = SystemParameters.WorkArea;
+            var workArea = new WindowBounds(area.Left, area.Top, area.Width, area.Height, false);
+            var fitted = WindowPlacementStore.Fit(savedPlacement, workArea, reopened.MinWidth, reopened.MinHeight);
+            Require(reopened.Width==fitted.Width&&reopened.Height==fitted.Height&&reopened.Left==fitted.Left&&reopened.Top==fitted.Top,"placement restore fits visible desktop");
+            var profiles = (ListBox)reopened.FindName("ProfileList");
+            var first = profiles.Items.OfType<ProfileItem>().Single(p => p.Id == original.Id);
+            var second = profiles.Items.OfType<ProfileItem>().First(p => p.Id != first.Id);
+            profiles.SelectedItem = first;
+            reopened.WindowState = WindowState.Maximized; await Layout(reopened);
+            var firstRestore = reopened.RestoreBounds;
+            var target = WindowPlacementStore.Fit(new(area.Left+24, area.Top+24, reopened.MinWidth+40, reopened.MinHeight+40, true),
+                workArea, reopened.MinWidth, reopened.MinHeight);
+            repository.Update(repository.Get(second.Id)! with { WindowBounds = target });
+            var transitions = new List<WindowState>();
+            void StateChanged(object? sender, EventArgs e) => transitions.Add(reopened.WindowState);
+            reopened.StateChanged += StateChanged;
+            try
+            {
+                var maximizedSize = new Size(reopened.ActualWidth, reopened.ActualHeight);
+                profiles.SelectedItem = second; await Layout(reopened);
+                Require(transitions.Count == 0 && reopened.WindowState == WindowState.Maximized,
+                    "maximized profile switch does not restore/maximize the window");
+                Require(new Size(reopened.ActualWidth,reopened.ActualHeight) == maximizedSize, "maximized viewport size unchanged");
+                Require(Near(reopened.RestoreBounds, target), "new profile restore geometry updated without unmaximizing");
+                profiles.SelectedItem = first; await Layout(reopened);
+                Require(transitions.Count == 0 && Near(reopened.RestoreBounds,
+                    new(firstRestore.Left,firstRestore.Top,firstRestore.Width,firstRestore.Height,true)), "returning to a maximized profile preserves its restore bounds");
+                profiles.SelectedItem = first; await Layout(reopened);
+                Require(transitions.Count == 0, "clicking the selected maximized profile does not change state");
+                repository.Update(repository.Get(second.Id)! with { WindowBounds = target with { Maximized = false } });
+                profiles.SelectedItem = second; await Layout(reopened);
+                Require(transitions.SequenceEqual(new[] { WindowState.Normal }) && reopened.WindowState == WindowState.Normal,
+                    "normal profile still restores its saved window state");
+                Require(Near(new(reopened.Left,reopened.Top,reopened.Width,reopened.Height),target), "normal profile geometry preserved");
+                Console.WriteLine("PASS: maximized profile switches have zero window-state transitions and stable viewport; per-profile RestoreBounds and legitimate normal-state restoration preserved.");
+            }
+            finally { reopened.StateChanged -= StateChanged; }
+        }
         finally {reopened.Close();}
         Console.WriteLine("PASS: production WPF window geometry saved globally/per-profile and restored on restart; off-screen placement fitted into available work area.");
     }
 
     private static object AutomationName(DependencyObject element) => element.GetValue(System.Windows.Automation.AutomationProperties.NameProperty);
+    private static bool Near(Rect actual, WindowBounds expected) => Math.Abs(actual.Left-expected.Left)<1
+        && Math.Abs(actual.Top-expected.Top)<1 && Math.Abs(actual.Width-expected.Width)<1 && Math.Abs(actual.Height-expected.Height)<1;
     private static void RequireLabeledInputs(DependencyObject root)
     {
         foreach (var input in Visuals(root).OfType<Control>().Where(c => c is TextBox or PasswordBox or ComboBox))
