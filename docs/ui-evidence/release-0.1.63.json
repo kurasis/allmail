@@ -1,0 +1,50 @@
+{
+  "tag": "v0.1.63",
+  "commit": "f34725fb79742721b836eafb0657c7753bb1bdc7",
+  "workflow": "https://github.com/qenuternis2/allmail/actions/runs/38230454526",
+  "assets": [
+    {
+      "name": "SecureBrowser-0.1.63-proxy-win-x64.zip",
+      "sha256": "b68eb5b78c369987f9dedbe608039d3dd2790540f1c93edf0e9dd887644a8b4a",
+      "bytes": 70611893
+    },
+    {
+      "name": "SecureBrowser-0.1.63-proxy-win-x64.zip.sha256",
+      "sha256": "1e0bc160fca50054069e3d8412a3ffc9f071e142d22d27d2417c46b43b628247",
+      "bytes": 106
+    },
+    {
+      "name": "SecureBrowser-0.1.63-setup-win-x64.exe",
+      "sha256": "0c79116f409b70b935be85eebe1864dcb72ea1f2a3252c2ea99135d75514fe60",
+      "bytes": 51001311
+    },
+    {
+      "name": "SecureBrowser-0.1.63-setup-win-x64.exe.sha256",
+      "sha256": "b67951f36093325b40b92cfab96bc57eda6c6206e72a351ed22a14c640eeec15",
+      "bytes": 106
+    }
+  ],
+  "zipCrc": "Pass",
+  "bundledWindowSwitchRegression": "Pass",
+  "windowStateRegression": "Pass: zero transitions, stable maximized viewport, per-profile restore bounds and normal state preserved",
+  "checks": {
+    "coreTests": 678,
+    "javascriptTests": 109,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "dpi": {
+      "100": "DesktopScale",
+      "125": "DesktopScale",
+      "150": "SyntheticWM_DPICHANGED",
+      "200": "SyntheticWM_DPICHANGED"
+    },
+    "installer": "Pass"
+  },
+  "firstReleaseRun": {
+    "url": "https://github.com/qenuternis2/allmail/actions/runs/38228326518",
+    "result": "Failed: existing native download list UI Automation condition",
+    "cause": "NotEstablished",
+    "windowStateRegression": "Pass",
+    "testChanged": false
+  }
+}
