@@ -49,9 +49,14 @@ public partial class MainWindow
         try
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
-            WindowState = WindowState.Normal;
+            // WPF updates RestoreBounds when these properties are changed on
+            // an already maximized window. Avoid an unnecessary restore/maximize
+            // cycle when the next profile is maximized too.
+            if (!fitted.Maximized || WindowState != WindowState.Maximized)
+                WindowState = WindowState.Normal;
             Left = fitted.Left; Top = fitted.Top; Width = fitted.Width; Height = fitted.Height;
-            if (fitted.Maximized) WindowState = WindowState.Maximized;
+            if (fitted.Maximized && WindowState != WindowState.Maximized)
+                WindowState = WindowState.Maximized;
         }
         finally { _restoringPlacement = false; }
     }
