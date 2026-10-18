@@ -42,6 +42,13 @@ public sealed class WebView2Session : IBrowserSession
     internal bool StartupCompleted { get; set; }
     internal Action<ProfileCrashFailure>? CrashDetected { get; set; }
     private bool _browserCrashReported;
+    private bool _controlledFailureReported;
+    internal bool TryBeginControlledFailureReport()
+    {
+        if (_controlledFailureReported) return false;
+        _controlledFailureReported = true;
+        return true;
+    }
     private readonly System.Diagnostics.Stopwatch _uptime = System.Diagnostics.Stopwatch.StartNew();
     internal TimeSpan Uptime => _uptime.Elapsed;
 
@@ -110,6 +117,8 @@ public sealed class WebView2Session : IBrowserSession
             if (_browserCrashReported) return;
             _browserCrashReported = true; // ProcessFailed on several tabs and BrowserProcessExited describe one incident.
         }
+        if (failure.Kind == ProfileCrashKind.BrowserProcessExited || failure.Source == ProfileCrashSource.PermissionGuard || !StartupCompleted)
+            _controlledFailureReported = true;
         CrashDetected?.Invoke(failure);
     }
 
@@ -216,6 +225,8 @@ public sealed class WebView2Session : IBrowserSession
         {
             if (!_closing && Request is { } request && request.IsCurrentGeneration(Context))
             {
+                if (TryBeginControlledFailureReport())
+                    ReportCrash(ProfileCrashFailure.Protection(ProfileFailureArea.PermissionGuard));
                 await CloseAsync();
                 await _host.StopProfileAsync(Context, "Контроллер защиты разрешений закрыт; профиль остановлен.");
             }

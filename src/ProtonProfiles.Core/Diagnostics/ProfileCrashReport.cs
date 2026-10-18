@@ -9,7 +9,7 @@ public enum ProfileCrashKind
 {
     BrowserProcessExited, RenderProcessExited, RenderProcessUnresponsive, FrameRenderProcessExited,
     UtilityProcessExited, SandboxHelperProcessExited, GpuProcessExited, PpapiPluginProcessExited,
-    PpapiBrokerProcessExited, UnknownProcessExited,
+    PpapiBrokerProcessExited, UnknownProcessExited, ProtectionFailed, StartupFailed,
 }
 
 public enum ProfileCrashReason
@@ -19,10 +19,32 @@ public enum ProfileCrashReason
 }
 
 /// <summary>Only typed failure metadata; never native free-text descriptions, URLs or module paths.</summary>
-public enum ProfileCrashSource { ProfileTab, PermissionGuard, BrowserEnvironment }
+public enum ProfileCrashSource { ProfileTab, PermissionGuard, BrowserEnvironment, ProfileProtection }
+
+public enum ProfileFailureArea { BrowserProcess, ProfileStartup, PrivacyProtection, HttpClientHints, PermissionGuard }
 
 public sealed record ProfileCrashFailure(ProfileCrashKind Kind, ProfileCrashReason Reason, int? ExitCode,
-    ProfileCrashSource Source = ProfileCrashSource.ProfileTab);
+    ProfileCrashSource Source = ProfileCrashSource.ProfileTab,
+    ProfileFailureArea Area = ProfileFailureArea.BrowserProcess, int? HResult = null)
+{
+    public string[]? ManagedFrames { get; init; }
+    public string? HResultHex => HResult is { } code ? $"0x{code:X8}" : null;
+    public static ProfileCrashFailure Protection(ProfileFailureArea area, Exception? error = null) => new(
+        ProfileCrashKind.ProtectionFailed, ProfileCrashReason.Unexpected, null,
+        ProfileCrashSource.ProfileProtection, area, error?.HResult) { ManagedFrames = TechnicalFrames(error) };
+    public static ProfileCrashFailure Startup(Exception error) => new(
+        ProfileCrashKind.StartupFailed, ProfileCrashReason.LaunchFailed, null,
+        ProfileCrashSource.BrowserEnvironment, ProfileFailureArea.ProfileStartup, error.HResult) { ManagedFrames = TechnicalFrames(error) };
+
+    // Only application/SDK method symbols. Never raw StackTrace strings, file paths, line numbers or argument values.
+    private static string[]? TechnicalFrames(Exception? error) => error is null ? null
+        : new System.Diagnostics.StackTrace(error, false).GetFrames().Select(frame => frame.GetMethod())
+            .Where(method => method?.DeclaringType?.Namespace is { } ns
+                && (ns.StartsWith("Microsoft.Web.WebView2.", StringComparison.Ordinal)
+                    || ns.StartsWith("ProtonProfiles.App.Browser", StringComparison.Ordinal)))
+            .Select(method => $"{method!.DeclaringType!.FullName}.{method.Name}")
+            .Take(12).ToArray();
+}
 
 /// <summary>An allowlist snapshot, deliberately independent of profile identity, exception text and connection logs.</summary>
 public sealed record ProfileCrashReport(
@@ -40,7 +62,16 @@ public sealed record ProfileCrashReport(
         config.GraphicsPolicy, config.PrivacyExceptions, config.NetworkMode,
         config.WebRtcPagePolicy, config.WebRtcNetworkPolicy, config.ReputationCheckingEnabled);
 
-    public static string Summary(ProfileCrashFailure failure) => failure.Source == ProfileCrashSource.PermissionGuard
+    public static string Summary(ProfileCrashFailure failure) => failure.Kind switch
+    {
+        ProfileCrashKind.ProtectionFailed when failure.Area == ProfileFailureArea.HttpClientHints =>
+            "Не удалось применить защиту HTTP Client Hints. Профиль закрыт. Перезапустите приложение; если ошибка повторяется, пришлите отчёт.",
+        ProfileCrashKind.ProtectionFailed => "Не удалось подтвердить защиту профиля. Профиль закрыт. Откройте его заново; если ошибка повторяется, пришлите отчёт.",
+        ProfileCrashKind.StartupFailed => "Не удалось запустить профиль. Проверьте настройки и WebView2 Runtime; если ошибка повторяется, пришлите отчёт.",
+        _ => ProcessSummary(failure),
+    };
+
+    private static string ProcessSummary(ProfileCrashFailure failure) => failure.Source == ProfileCrashSource.PermissionGuard
         && failure.Kind != ProfileCrashKind.BrowserProcessExited
         ? "Процесс контроллера защиты завершился с ошибкой. Откройте профиль заново."
         : failure.Kind switch

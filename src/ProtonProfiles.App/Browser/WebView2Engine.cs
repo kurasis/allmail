@@ -75,6 +75,23 @@ public sealed class WebView2Engine : IBrowserEngine
 
     public async Task<IBrowserSession> StartAsync(BrowserStartRequest request, CancellationToken cancellationToken)
     {
+        try { return await StartCoreAsync(request, cancellationToken); }
+        catch (BrowserStartException e) when (e.InnerException is not null && e.InnerException is not OperationCanceledException)
+        {
+            var partial = e.PartialSession as WebView2Session;
+            if (partial is null || partial.TryBeginControlledFailureReport())
+                CaptureFailure(request.Context, request.Config, ProfileCrashFailure.Startup(e.InnerException), partial);
+            throw;
+        }
+        catch (Exception e) when (e is not (OperationCanceledException or BrowserStartException))
+        {
+            CaptureFailure(request.Context, request.Config, ProfileCrashFailure.Startup(e), null);
+            throw;
+        }
+    }
+
+    private async Task<IBrowserSession> StartCoreAsync(BrowserStartRequest request, CancellationToken cancellationToken)
+    {
         var config = request.Config;
         var context = request.Context;
         var errors = ProfileValidator.Validate(config);
@@ -307,7 +324,7 @@ public sealed class WebView2Engine : IBrowserEngine
         {
             if (session.IsClosing || session.Request is not { } request || !request.IsCurrentGeneration(session.Context)) return null;
             _host.ReportProblem(session.Context, "Не удалось открыть вкладку: " + e.Message);
-            await StopAfterPrivacyFailureAsync(session, request, "Не удалось подготовить защиту новой вкладки.");
+            await StopAfterPrivacyFailureAsync(session, request, "Не удалось подготовить защиту новой вкладки.", e);
             return null;
         }
     }
@@ -507,16 +524,26 @@ public sealed class WebView2Engine : IBrowserEngine
         if (!childWindow) await VerifyGraphicsRestrictionAsync(core, config);
     }
 
-    private void CaptureCrash(WebView2Session session, ProfileConfig config, ProfileCrashFailure failure)
+    private void CaptureCrash(WebView2Session session, ProfileConfig config, ProfileCrashFailure failure) =>
+        CaptureFailure(session.Context, config, failure, session);
+
+    private void CaptureControlledFailure(WebView2Session session, ProfileFailureArea area, Exception? error = null)
+    {
+        if (session.IsClosing || session.Request is not { } request || !request.IsCurrentGeneration(session.Context)
+            || !session.TryBeginControlledFailureReport()) return;
+        CaptureCrash(session, session.Config ?? request.Config, ProfileCrashFailure.Protection(area, error));
+    }
+
+    private void CaptureFailure(GenerationContext context, ProfileConfig config, ProfileCrashFailure failure, WebView2Session? session)
     {
         // Snapshot before disposal; disk I/O and UI notification must not block native crash cleanup.
         var report = ProfileCrashReport.Capture(new EnvironmentInfo(
             FingerprintProbePage.ApplicationVersion, Capabilities.IsExperimentalNetworking ? "ExperimentalProxy" : "Core",
-            SdkVersion, session.RuntimeVersion, System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+            SdkVersion, session?.RuntimeVersion, System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString()),
-            failure, config, session.Uptime, session.StartupCompleted, session.Views.Count);
-        _ = SaveCrashAsync(session.Context, report);
+            failure, config, session?.Uptime ?? TimeSpan.Zero, session?.StartupCompleted ?? false, session?.Views.Count ?? 0);
+        _ = SaveCrashAsync(context, report);
     }
 
     private async Task SaveCrashAsync(GenerationContext context, ProfileCrashReport report)
@@ -714,9 +741,10 @@ public sealed class WebView2Engine : IBrowserEngine
         await StopAfterPrivacyFailureAsync(session, request, reason);
     }
 
-    private async Task StopAfterPrivacyFailureAsync(WebView2Session session, BrowserStartRequest request, string reason)
+    private async Task StopAfterPrivacyFailureAsync(WebView2Session session, BrowserStartRequest request, string reason, Exception? error = null)
     {
         if (session.IsClosing || !request.IsCurrentGeneration(request.Context)) return;
+        CaptureControlledFailure(session, ProfileFailureArea.PrivacyProtection, error);
         // Stop new contexts immediately, then let the lifecycle gate await this generation's process exit.
         await session.CloseAsync();
         await _host.StopProfileAsync(request.Context, reason + " Открытие заблокировано; проверьте совместимость среды выполнения.");
@@ -848,7 +876,7 @@ public sealed class WebView2Engine : IBrowserEngine
         try { await InstallPageGuardAsync(core, session, config, request, scope: WebRtcReadbackScope.DiagnosticDocument); }
         catch (Exception e)
         {
-            await StopAfterPrivacyFailureAsync(session, request, "Не удалось применить защиту к странице проверки.");
+            await StopAfterPrivacyFailureAsync(session, request, "Не удалось применить защиту к странице проверки.", e);
             return e.Message;
         }
         try { await VerifyGraphicsRestrictionAsync(core, config); }
@@ -901,7 +929,8 @@ public sealed class WebView2Engine : IBrowserEngine
         // The relay owns upstream proxy auth. Never use OS credentials or native dialogs.
         core.BasicAuthenticationRequested += (_, e) => e.Cancel = true;
         await ClientHintsRequests.ForCore(core, Current,
-            reason => StopAfterPrivacyFailureAsync(session, request, reason), stripClientHints: false).ConfigureAsync();
+            reason => StopAfterPrivacyFailureAsync(session, request, reason), stripClientHints: false,
+            failureDiagnostic: error => CaptureControlledFailure(session, ProfileFailureArea.HttpClientHints, error)).ConfigureAsync();
     }
 
     private async void HandleDownload(WebView2Session session, WebView2 view, BrowserStartRequest request, ProfileConfig config, CoreWebView2DownloadStartingEventArgs e)
