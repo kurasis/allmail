@@ -33,8 +33,31 @@ production callbacks Client Hints, реальная очистка профил�
 защиту для обхода Class not registered. Обновление/восстановление Runtime может
 помочь, но не объявляется доказанным исправлением первопричины.
 
-Итоги Windows CI/выпуска фиксируются после выполнения. Используется Windows 11
+[PR CI](https://github.com/qenuternis2/allmail/actions/runs/39120957551)
+того же исходного commit `40ceeb556ec7dd915bdd58d65402c75802776fdb` прошёл
+полностью: сборки, 682 Core и 109 JS-тестов, WebView2, новые сценарии, DPI
+и установщик. На [первом push CI](https://github.com/qenuternis2/allmail/actions/runs/39120934892)
+новые сценарии прошли, но прежний HostCrashSmoke (строка 80) не дождался
+естественного выхода Runtime за 15 секунд после снятия принудительной
+приостановки браузера с убитым host. Причина таймаута не установлена;
+код/условия теста не менялись, исправленным этот случай не объявляется.
+
+Снимки окна ошибки [100%](ui-evidence/protection-failure-0.1.65-100.png) и
+[200%](ui-evidence/protection-failure-0.1.65-200.png) проверены визуально и
+по применимым к WPF актуальным web-design-guidelines. При 200% есть
+вертикальная прокрутка; кнопки доступны, HRESULT и путь читаемы.
+[Выпуск 0.1.65](https://github.com/qenuternis2/allmail/releases/tag/v0.1.65)
+опубликован из commit `26186ee30184d2e511cd82b9732c40301cdb0e44`.
+[Release CI](https://github.com/qenuternis2/allmail/actions/runs/39122081058)
+прошёл полностью, включая новый обработчик Client Hints, технические ошибки
+запуска, прежний HostCrashSmoke, DPI и установщик. Скачанные ZIP и EXE совпали
+по SHA-256 с sidecar и digest GitHub; CRC архива и новые регрессии в журнале
+внутри ZIP проверены. [Receipt](ui-evidence/release-0.1.65.json).
+Подтверждения добавлены в main после выпуска, tag не перемещался. Дублирующий
+CI main отменён после успешного полного PR CI и запуска полного release CI. Используется Windows 11
 ARM64 Workstation с win-x64 эмуляцией. 100/125% DPI — DesktopScale,
 150/200% — synthetic WM_DPICHANGED. Narrator и ручная активация Блокнота/Проводника
 не проверены. Известные ограничения и нестабильности прежних проверок сохранены
 в [приёмке 0.1.64](acceptance-report-0.1.64.md).
+
+Код HRESULT сверён с официальным [Win32 SDK winerror.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/winerror.h): `REGDB_E_CLASSNOTREG = 0x80040154`, `Class not registered`. Это значение кода, не установленная причина конкретного сбоя.

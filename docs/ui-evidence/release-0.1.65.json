@@ -1,0 +1,139 @@
+{
+  "tag": "v0.1.65",
+  "commit": "26186ee30184d2e511cd82b9732c40301cdb0e44",
+  "pullRequest": "https://github.com/qenuternis2/allmail/pull/14",
+  "branchCommit": "40ceeb556ec7dd915bdd58d65402c75802776fdb",
+  "branchChecks": [
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39120957551",
+      "result": "success"
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39120934892",
+      "result": "failure",
+      "newControlledFailureRegression": "Pass",
+      "failure": "Unchanged HostCrashSmoke line 80: Runtime descendants did not naturally exit within 15 seconds after resuming suspended browser whose host was killed. Cause not established. Same-source PR CI passed full suite; assertions and source unchanged."
+    }
+  ],
+  "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39122081058",
+  "originalComFailureReproduced": false,
+  "fixed": "Missing report/window for controlled protection failures; technical startup failure reports added. Protection remains fail-closed.",
+  "officialErrorReference": {
+    "source": "https://raw.githubusercontent.com/microsoft/win32metadata/main/generation/WinSDK/RecompiledIdlHeaders/shared/winerror.h",
+    "symbol": "REGDB_E_CLASSNOTREG",
+    "value": "0x80040154",
+    "meaning": "Class not registered"
+  },
+  "checks": {
+    "coreTests": 682,
+    "javascriptTests": 109,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "controlledFailureRegression": "Pass: installed Client Hints failure callbacks injected with COM HRESULT, actual profile cleanup, report/window, exception text excluded; no duplicate; stale callback ignored; real missing-database startup failure; generic protection failure",
+    "profileProtectionDpi": [
+      {
+        "Window": "profile-protection-failure",
+        "RequestedPercent": 100,
+        "Mode": "DesktopScale",
+        "NativeDpi": 96,
+        "WpfDpi": 96,
+        "PhysicalWidth": 580,
+        "PhysicalHeight": 438,
+        "BitmapWidth": 564,
+        "BitmapHeight": 399,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      },
+      {
+        "Window": "profile-protection-failure",
+        "RequestedPercent": 125,
+        "Mode": "DesktopScale",
+        "NativeDpi": 120,
+        "WpfDpi": 120,
+        "PhysicalWidth": 725,
+        "PhysicalHeight": 545,
+        "BitmapWidth": 707,
+        "BitmapHeight": 498,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      },
+      {
+        "Window": "profile-protection-failure",
+        "RequestedPercent": 150,
+        "Mode": "SyntheticWM_DPICHANGED",
+        "NativeDpi": 120,
+        "WpfDpi": 144,
+        "PhysicalWidth": 870,
+        "PhysicalHeight": 645,
+        "BitmapWidth": 852,
+        "BitmapHeight": 598,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      },
+      {
+        "Window": "profile-protection-failure",
+        "RequestedPercent": 200,
+        "Mode": "SyntheticWM_DPICHANGED",
+        "NativeDpi": 120,
+        "WpfDpi": 192,
+        "PhysicalWidth": 1044,
+        "PhysicalHeight": 788,
+        "BitmapWidth": 1026,
+        "BitmapHeight": 741,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      }
+    ],
+    "installer": "Pass: per-user install/uninstall/reinstall and data preservation",
+    "uiReview": {
+      "skill": ".agents/skills/web-design-guidelines/SKILL.md",
+      "rulesSource": "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md",
+      "rulesSha256": "d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234",
+      "screenshots": [
+        "protection-failure-0.1.65-100.png",
+        "protection-failure-0.1.65-200.png"
+      ],
+      "result": "Native applicable rules pass: explicit actions, label/keyboard/focus, wrapped error/HRESULT, selectable path. At 200% ScrollViewer exposes content and actions; snapshot after bringing buttons into view is scrolled down."
+    }
+  },
+  "release": "https://github.com/qenuternis2/allmail/releases/tag/v0.1.65",
+  "prerelease": true,
+  "releaseWorkflowConclusion": "success",
+  "assets": [
+    {
+      "name": "SecureBrowser-0.1.65-proxy-win-x64.zip",
+      "sha256": "a9f3d7b7ad0b3390e3aa4660edfc1ccdce088aca82a124fea0b367c2bf4de03c",
+      "bytes": 70621126
+    },
+    {
+      "name": "SecureBrowser-0.1.65-proxy-win-x64.zip.sha256",
+      "sha256": "7806c3f72027e65b5a84cd34e1e5bb61ee99f3fa88dcec0626ece4416e5aa3aa",
+      "bytes": 106
+    },
+    {
+      "name": "SecureBrowser-0.1.65-setup-win-x64.exe",
+      "sha256": "90abea93b34c509b70775f20dd8857f3e2a20bbb83230927d09463431f971268",
+      "bytes": 51014023
+    },
+    {
+      "name": "SecureBrowser-0.1.65-setup-win-x64.exe.sha256",
+      "sha256": "1afa491bc1b7400c82d4615957864eb880e90f3a267cae94c83b0ac28360706a",
+      "bytes": 106
+    }
+  ],
+  "zipCrc": "Pass",
+  "assetAndSidecarHashes": "Pass",
+  "bundledProfileCrashRegression": "Pass",
+  "bundledControlledFailureRegression": "Pass",
+  "bundledProfileCrashDpi": "Pass",
+  "limitations": [
+    "100/125% DesktopScale; 150/200% SyntheticWM_DPICHANGED",
+    "win-x64 emulated on Windows 11 ARM64; no native x64 hardware verification",
+    "Narrator speech and manual Notepad/Explorer activation not verified",
+    "Captures WebView2 process failures, not host/Windows termination or arbitrary JavaScript exceptions",
+    "Existing intermittent download smoke failures documented in acceptance 0.1.63 remain outside this change",
+    "First push CI passed controlled-failure regression but timed out in unchanged HostCrashSmoke after resuming an orphan Runtime; same-source full PR CI and exact-tag release CI passed. Cause not established; no assertion/source weakened.",
+    "Original Class not registered on user PC not reproduced; repaired missing report/window path, not claiming root COM failure fixed."
+  ],
+  "downloadVerification": "GitHub release asset API; all asset digests and ZIP/EXE sidecars match; ZIP CRC passed; binaries not executed in Linux workspace"
+}
