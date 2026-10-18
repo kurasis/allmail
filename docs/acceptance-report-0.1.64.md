@@ -20,7 +20,27 @@
 ошибки сохранения и обычного закрытия без ложного отчёта. В DPI fixture
 добавлено окно сбоя на 100/125/150/200%.
 
-Окончательные результаты Windows CI и выпуска фиксируются после выполнения.
+Оба прогона исходного commit `30bb30a75cd53b2371fac9e078579ad97bc7387c`
+на Windows 11 завершились успешно: [push CI](https://github.com/qenuternis2/allmail/actions/runs/39114409035),
+[PR CI](https://github.com/qenuternis2/allmail/actions/runs/39114432378).
+Подтверждены обе сборки, 681 тест ядра, 109 JavaScript-тестов, полная нативная
+регрессия WebView2, DPI и установка/удаление. Журнал содержит строку
+`PASS: profile crash reports` со всеми новыми сценариями.
+
+Снимки окна [100%](ui-evidence/profile-crash-0.1.64-100.png) и
+[200%](ui-evidence/profile-crash-0.1.64-200.png) проверены визуально: текст,
+путь и кнопки помещаются, фокус виден. По применимым к WPF правилам
+web-design-guidelines проверены подписи, клавиатура, фокус, перенос текста
+и действия при ошибках. Актуальные правила загружены с raw.githubusercontent.com.
+[Выпуск 0.1.64](https://github.com/qenuternis2/allmail/releases/tag/v0.1.64)
+опубликован из commit `fbf1e9f234380674d24beba830f3fb6c9e2053ff`.
+[Release CI](https://github.com/qenuternis2/allmail/actions/runs/39115406411)
+прошёл сборки, все тесты, новую регрессию, DPI и установщик. Скачанные
+ZIP/EXE совпали по SHA-256 с sidecar и digest GitHub; CRC ZIP проверены,
+новая регрессия и все четыре масштаба окна есть в журнале внутри архива.
+[Receipt](ui-evidence/release-0.1.64.json). Эти результаты добавлены в main
+после выпуска; tag не перемещался. Дублирующий CI main отменён после
+успешных push/PR CI и запуска полного release CI того же дерева.
 Runner — Windows 11 ARM64 Workstation; win-x64 выполняется через эмуляцию.
 На текущем стенде 100/125% проверяются со сменой масштаба ОС, 150/200% —
 synthetic WM_DPICHANGED. Фактическое озвучивание Narrator и ручная проверка

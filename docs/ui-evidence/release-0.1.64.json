@@ -1,0 +1,127 @@
+{
+  "tag": "v0.1.64",
+  "commit": "fbf1e9f234380674d24beba830f3fb6c9e2053ff",
+  "pullRequest": "https://github.com/qenuternis2/allmail/pull/13",
+  "branchCommit": "30bb30a75cd53b2371fac9e078579ad97bc7387c",
+  "branchChecks": [
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39114409035",
+      "result": "success"
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39114432378",
+      "result": "success"
+    }
+  ],
+  "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39115406411",
+  "checks": {
+    "coreTests": 681,
+    "javascriptTests": 109,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "profileCrashRegression": "PASS: two real renderer crashes; multi-tab browser crash deduplicated; reopened generation; no report on normal close; failed disk write still cleans up and shows actionable dialog; throwing subscriber isolated; private fixture data excluded",
+    "profileCrashDpi": [
+      {
+        "Window": "profile-crash",
+        "RequestedPercent": 100,
+        "Mode": "DesktopScale",
+        "NativeDpi": 96,
+        "WpfDpi": 96,
+        "PhysicalWidth": 580,
+        "PhysicalHeight": 366,
+        "BitmapWidth": 564,
+        "BitmapHeight": 327,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      },
+      {
+        "Window": "profile-crash",
+        "RequestedPercent": 125,
+        "Mode": "DesktopScale",
+        "NativeDpi": 120,
+        "WpfDpi": 120,
+        "PhysicalWidth": 725,
+        "PhysicalHeight": 455,
+        "BitmapWidth": 707,
+        "BitmapHeight": 408,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      },
+      {
+        "Window": "profile-crash",
+        "RequestedPercent": 150,
+        "Mode": "SyntheticWM_DPICHANGED",
+        "NativeDpi": 120,
+        "WpfDpi": 144,
+        "PhysicalWidth": 870,
+        "PhysicalHeight": 537,
+        "BitmapWidth": 852,
+        "BitmapHeight": 490,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      },
+      {
+        "Window": "profile-crash",
+        "RequestedPercent": 200,
+        "Mode": "SyntheticWM_DPICHANGED",
+        "NativeDpi": 120,
+        "WpfDpi": 192,
+        "PhysicalWidth": 1044,
+        "PhysicalHeight": 764,
+        "BitmapWidth": 1026,
+        "BitmapHeight": 717,
+        "VisibleButtons": 3,
+        "Status": "Pass"
+      }
+    ],
+    "uiReview": {
+      "skill": ".agents/skills/web-design-guidelines/SKILL.md",
+      "rulesSource": "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md",
+      "rulesFetched": true,
+      "nativeRelevantRules": "Pass: explicit buttons, keyboard/focus, labelled selectable path, actionable save/open errors, wrapping and scrollable layout",
+      "screenshots": [
+        "profile-crash-0.1.64-100.png",
+        "profile-crash-0.1.64-200.png"
+      ],
+      "rulesSha256": "d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234"
+    },
+    "installer": "Pass: per-user install/uninstall/reinstall, actual metadata hash preserved, explicit removal restricted to managed data, shared Runtime and external attachment preserved"
+  },
+  "release": "https://github.com/qenuternis2/allmail/releases/tag/v0.1.64",
+  "prerelease": true,
+  "releaseWorkflowConclusion": "success",
+  "assets": [
+    {
+      "name": "SecureBrowser-0.1.64-proxy-win-x64.zip",
+      "sha256": "8c168dd19e8ab6cf6c583d7edfacdcedca72561c8a91107480a7de286a91ee35",
+      "bytes": 70619114
+    },
+    {
+      "name": "SecureBrowser-0.1.64-proxy-win-x64.zip.sha256",
+      "sha256": "f99eb622c2404b9e376b4dd3825caeeb7d44417d9bc1b0a21ff367729d1bddb6",
+      "bytes": 106
+    },
+    {
+      "name": "SecureBrowser-0.1.64-setup-win-x64.exe",
+      "sha256": "297ffdd79467108a8348c89a139003c43a34aa5d15c40b83e127e89ca6e05d33",
+      "bytes": 51006655
+    },
+    {
+      "name": "SecureBrowser-0.1.64-setup-win-x64.exe.sha256",
+      "sha256": "75c21b944a3aad9af51282c1de3f834441d2ff82788ff21341525d7d4d1b2200",
+      "bytes": 106
+    }
+  ],
+  "zipCrc": "Pass",
+  "assetAndSidecarHashes": "Pass",
+  "bundledProfileCrashRegression": "Pass",
+  "bundledProfileCrashDpi": "Pass",
+  "limitations": [
+    "100/125% DesktopScale; 150/200% SyntheticWM_DPICHANGED",
+    "win-x64 emulated on Windows 11 ARM64; no native x64 hardware verification",
+    "Narrator speech and manual Notepad/Explorer activation not verified",
+    "Captures WebView2 process failures, not host/Windows termination or arbitrary JavaScript exceptions",
+    "Existing intermittent download smoke failures documented in acceptance 0.1.63 remain outside this change"
+  ],
+  "downloadVerification": "Downloaded through authenticated GitHub release asset API; all asset digests and ZIP/EXE sidecar SHA-256 matched; binaries not executed in the Linux workspace"
+}
