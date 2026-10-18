@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Runtime.CompilerServices;
 using Microsoft.Web.WebView2.Core;
 using ProtonProfiles.Core.Privacy;
+using ProtonProfiles.Core.Diagnostics;
 
 namespace ProtonProfiles.App.Browser;
 
@@ -13,7 +14,7 @@ internal sealed class ClientHintsRequests
     private readonly Func<string,Task>? _onFailure;
     private Action<Exception>? _failureDiagnostic;
     private readonly HashSet<string> _sessions = [];
-    private readonly HashSet<(string Session,string NetworkId)> _failed = [];
+    private readonly FetchRequestTracker _requests = new();
     private static readonly ConditionalWeakTable<CoreWebView2,ClientHintsRequests> Instances = new();
     private bool _stripClientHints;
     private bool _collectorConfigured;
@@ -32,16 +33,14 @@ internal sealed class ClientHintsRequests
         _current=()=>{try{return current() && core.BrowserProcessId>0;}catch{return false;}};
         _onFailure=onFailure;
         core.GetDevToolsProtocolEventReceiver("Fetch.requestPaused").DevToolsProtocolEventReceived += Paused;
-        core.GetDevToolsProtocolEventReceiver("Network.loadingFailed").DevToolsProtocolEventReceived += (_,e) =>
+        foreach (var name in new[] { "Network.loadingFailed", "Network.loadingFinished" })
+            core.GetDevToolsProtocolEventReceiver(name).DevToolsProtocolEventReceived += (_,e) =>
         {
-            if (!_sessions.Contains(e.SessionId)) return;
+            var session = e.SessionId;
+            if (!_sessions.Contains(session)) return;
             using var document=JsonDocument.Parse(e.ParameterObjectAsJson);
             var id=document.RootElement.GetProperty("requestId").GetString();
-            if (id is not null)
-            {
-                if (_failed.Count >= 8192) _failed.Clear();
-                _failed.Add((e.SessionId,id));
-            }
+            if (id is not null) _requests.NetworkTerminated(session, id);
         };
     }
     public async Task ConfigureAsync(string? session=null)
@@ -54,20 +53,40 @@ internal sealed class ClientHintsRequests
     public void Forget(string session)
     {
         _sessions.Remove(session);
-        _failed.RemoveWhere(p=>p.Session==session);
+        _requests.Forget(session);
     }
     private Task<string> CallAsync(string? session,string method,string arguments) => string.IsNullOrEmpty(session)
         ? _core.CallDevToolsProtocolMethodAsync(method,arguments)
         : _core.CallDevToolsProtocolMethodForSessionAsync(session,method,arguments);
     private async void Paused(object? sender,CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
     {
-        if (!_sessions.Contains(e.SessionId) || !_current()) return;
+        // Do not retain COM event args across awaits: a controller/target can disappear during navigation.
+        var session = e.SessionId;
+        if (!_sessions.Contains(session) || !_current()) return;
+        string json;
+        try { json = e.ParameterObjectAsJson; }
+        catch (Exception error)
+        {
+            await HandleFailureAsync(session, null, null, error, BrowserProtocolOperation.ReadPausedRequest, false);
+            return;
+        }
+        await HandlePausedAsync(session, json);
+    }
+
+    internal async Task HandlePausedAsync(string session, string json)
+    {
+        if (!_sessions.Contains(session) || !_current()) return;
         string? requestId=null,networkId=null;
+        var registered = false;
+        var headersChanged = false;
+        var operation = BrowserProtocolOperation.ReadPausedRequest;
         try
         {
-            using var document=JsonDocument.Parse(e.ParameterObjectAsJson);
+            using var document=JsonDocument.Parse(json);
             var root=document.RootElement;
             requestId=root.GetProperty("requestId").GetString()!;
+            if (!_requests.TryBegin(session, requestId)) return;
+            registered = true;
             if (root.TryGetProperty("networkId",out var network)) networkId=network.GetString();
             var request=root.GetProperty("request");
             var original=request.GetProperty("headers").EnumerateObject().ToArray();
@@ -92,35 +111,50 @@ internal sealed class ClientHintsRequests
             var headers=original.Where(p=>!Remove(p) && !(clearReferer && p.Name.Equals("Referer",StringComparison.OrdinalIgnoreCase)))
                 .Select(p=>new {name=p.Name,value=p.Value.GetString()}).ToList();
             if(clearReferer) headers.Add(new {name="Referer",value=(string?)""});
-            var arguments=original.Any(Remove) || clearReferer
+            headersChanged = original.Any(Remove) || clearReferer;
+            var arguments=headersChanged
                 ? JsonSerializer.Serialize(new {requestId,headers})
                 : JsonSerializer.Serialize(new {requestId});
-            await CallAsync(e.SessionId,"Fetch.continueRequest",arguments).WaitAsync(TimeSpan.FromSeconds(10));
+            operation = BrowserProtocolOperation.ContinueRequest;
+            await CallAsync(session,"Fetch.continueRequest",arguments).WaitAsync(TimeSpan.FromSeconds(10));
         }
         catch(Exception ex)
         {
-            if (!_current() || !_sessions.Contains(e.SessionId)) return;
-            // Pages routinely abort requests. An already-terminal request cannot
-            // send unfiltered headers and must not cause a profile disconnect.
-            if (networkId is not null && _failed.Remove((e.SessionId,networkId))) return;
-            if (networkId is not null)
-            {
-                // Let an already-queued loadingFailed notification reach the UI
-                // before treating a failed continuation as a live protocol error.
-                await Task.Delay(25);
-                if (!_current() || !_sessions.Contains(e.SessionId) || _failed.Remove((e.SessionId,networkId))) return;
-            }
-            if (requestId is not null)
-                try { await CallAsync(e.SessionId,"Fetch.failRequest",JsonSerializer.Serialize(new {requestId,errorReason="BlockedByClient"})).WaitAsync(TimeSpan.FromSeconds(5)); }
-                catch { /* Teardown or an already-completed request. */ }
-            if (_onFailure is not null)
-                try
-                {
-                    // The report receives the exception's numeric HRESULT, never its request-bearing message.
-                    try { _failureDiagnostic?.Invoke(ex); } catch { /* Reporting must not prevent fail-closed cleanup. */ }
-                    await _onFailure("Не удалось ограничить HTTP Client Hints: " + ex.Message);
-                }
-                catch { /* Host teardown must not escape the async event handler. */ }
+            await HandleFailureAsync(session, requestId, networkId, ex, operation, headersChanged);
+        }
+        finally
+        {
+            if (registered && requestId is not null) _requests.Complete(session, requestId);
         }
     }
+    private async Task HandleFailureAsync(string session, string? requestId, string? networkId, Exception ex,
+        BrowserProtocolOperation operation, bool headersChanged)
+    {
+        if (!_current() || !_sessions.Contains(session)) return;
+        // Pages routinely abort requests. An already-terminal request cannot
+        // send unfiltered headers and must not cause a profile disconnect.
+        if (_requests.IsTerminal(session, networkId)) return;
+        if (networkId is not null)
+        {
+            // Let queued loadingFailed/loadingFinished notifications reach the UI
+            // before treating a failed continuation as a live protocol error.
+            await Task.Delay(100);
+            if (!_current() || !_sessions.Contains(session) || _requests.IsTerminal(session, networkId)) return;
+        }
+        var blocked = false;
+        if (requestId is not null)
+            try { await CallAsync(session,"Fetch.failRequest",JsonSerializer.Serialize(new {requestId,errorReason="BlockedByClient"})).WaitAsync(TimeSpan.FromSeconds(5)); blocked = true; }
+            catch { /* Teardown or an already-completed request. */ }
+        if (_onFailure is not null)
+            try
+            {
+                // The report receives the exception's numeric HRESULT, never its request-bearing message.
+                try { _failureDiagnostic?.Invoke(new BrowserProtocolException(ex,
+                    new(operation, headersChanged, networkId is not null, session.Length > 0, blocked))); }
+                catch { /* Reporting must not prevent fail-closed cleanup. */ }
+                await _onFailure("Не удалось ограничить HTTP Client Hints: " + ex.Message);
+            }
+            catch { /* Host teardown must not escape the async event handler. */ }
+    }
+
 }

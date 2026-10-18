@@ -28,17 +28,19 @@ public sealed record ProfileCrashFailure(ProfileCrashKind Kind, ProfileCrashReas
     ProfileFailureArea Area = ProfileFailureArea.BrowserProcess, int? HResult = null)
 {
     public string[]? ManagedFrames { get; init; }
+    public BrowserProtocolFailure? Protocol { get; init; }
     public string? HResultHex => HResult is { } code ? $"0x{code:X8}" : null;
     public static ProfileCrashFailure Protection(ProfileFailureArea area, Exception? error = null) => new(
         ProfileCrashKind.ProtectionFailed, ProfileCrashReason.Unexpected, null,
-        ProfileCrashSource.ProfileProtection, area, error?.HResult) { ManagedFrames = TechnicalFrames(error) };
+        ProfileCrashSource.ProfileProtection, area, error?.HResult)
+        { ManagedFrames = TechnicalFrames(error), Protocol = (error as BrowserProtocolException)?.Failure };
     public static ProfileCrashFailure Startup(Exception error) => new(
         ProfileCrashKind.StartupFailed, ProfileCrashReason.LaunchFailed, null,
         ProfileCrashSource.BrowserEnvironment, ProfileFailureArea.ProfileStartup, error.HResult) { ManagedFrames = TechnicalFrames(error) };
 
     // Only application/SDK method symbols. Never raw StackTrace strings, file paths, line numbers or argument values.
     private static string[]? TechnicalFrames(Exception? error) => error is null ? null
-        : new System.Diagnostics.StackTrace(error, false).GetFrames().Select(frame => frame.GetMethod())
+        : new System.Diagnostics.StackTrace(error is BrowserProtocolException protocol ? protocol.InnerException! : error, false).GetFrames().Select(frame => frame.GetMethod())
             .Where(method => method?.DeclaringType?.Namespace is { } ns
                 && (ns.StartsWith("Microsoft.Web.WebView2.", StringComparison.Ordinal)
                     || ns.StartsWith("ProtonProfiles.App.Browser", StringComparison.Ordinal)))

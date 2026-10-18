@@ -1,0 +1,18 @@
+namespace ProtonProfiles.Core.Diagnostics;
+
+public enum BrowserProtocolOperation { ReadPausedRequest, ContinueRequest }
+
+/// <summary>Allowlisted protocol facts only: never identifiers, URLs, headers or native error messages.</summary>
+public sealed record BrowserProtocolFailure(BrowserProtocolOperation Operation, bool HeadersChanged,
+    bool HasNetworkId, bool ChildSession, bool BlockRequestSucceeded);
+
+public sealed class BrowserProtocolException : Exception
+{
+    public BrowserProtocolFailure Failure { get; }
+    public BrowserProtocolException(Exception inner, BrowserProtocolFailure failure) : base("Browser request filtering failed.", inner)
+    {
+        Failure = failure;
+        HResult = inner.HResult;
+    }
+    public override string ToString() => Message; // The inner exception may contain request data.
+}

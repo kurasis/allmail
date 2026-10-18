@@ -42,6 +42,24 @@ public sealed class ProfileCrashReportTests : IDisposable
     }
 
     [Fact]
+    public async Task Protocol_failure_exports_operation_and_booleans_with_original_hresult_without_request_data()
+    {
+        var native = new System.Runtime.InteropServices.COMException("private-url?token=private-token", unchecked((int)0x80070057));
+        Exception error = new BrowserProtocolException(native, new(BrowserProtocolOperation.ContinueRequest, false, true, false, false));
+        var failure = ProfileCrashFailure.Protection(ProfileFailureArea.HttpClientHints, error);
+        var file = await new ProfileCrashReportStore(_paths).SaveAsync(Report() with { Failure = failure });
+        var json = await File.ReadAllTextAsync(file);
+        Assert.DoesNotContain("private", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("private", error.ToString(), StringComparison.OrdinalIgnoreCase);
+        using var parsed = JsonDocument.Parse(json);
+        var details = parsed.RootElement.GetProperty("Failure");
+        Assert.Equal("0x80070057", details.GetProperty("HResultHex").GetString());
+        Assert.Equal("ContinueRequest", details.GetProperty("Protocol").GetProperty("Operation").GetString());
+        Assert.False(details.GetProperty("Protocol").GetProperty("HeadersChanged").GetBoolean());
+        Assert.True(details.GetProperty("Protocol").GetProperty("HasNetworkId").GetBoolean());
+    }
+
+    [Fact]
     public async Task Protection_and_startup_reports_keep_hresult_and_component_but_not_exception_text()
     {
         var error = new System.Runtime.InteropServices.COMException(

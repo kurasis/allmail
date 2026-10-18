@@ -44,6 +44,7 @@ internal static class Program
                 DownloadSavePathSmoke.Run(root, runtimeVersion);
                 await ModernUiSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(60));
                 await ProfileCrashSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(90));
+                await FetchRequestSmoke.RunAsync(window, root).WaitAsync(TimeSpan.FromSeconds(90));
                 await ImportSettingsSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(30));
                 WindowsCredentialSmoke.Run(root);
                 await HostCrashSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(60));
