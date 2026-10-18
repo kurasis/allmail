@@ -29,6 +29,14 @@ internal sealed class UaHintsServer : IDisposable
             {
                 var context = await _listener.GetContextAsync();
                 var path = context.Request.Url!.AbsolutePath;
+                if (path == "/fetch-redirect")
+                {
+                    context.Response.StatusCode = 302;
+                    context.Response.RedirectLocation = "/echo?redirected=1";
+                    context.Response.ContentLength64 = 0;
+                    context.Response.Close();
+                    continue;
+                }
                 if (path == "/abort")
                 {
                     try { context.Response.StatusCode=204;context.Response.Close(); }
