@@ -1,0 +1,137 @@
+{
+  "tag": "v0.1.66",
+  "commit": "9fec37a48474e7d480763e71d031ff280cd2da9a",
+  "pullRequest": "https://github.com/qenuternis2/allmail/pull/15",
+  "branchCommit": "832d3261dc9420e33b75642c89ad7f461038174a",
+  "branchChecks": [
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39132880041",
+      "result": "success"
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39132864309",
+      "result": "failure",
+      "fetchRequestLifetimeRegression": "Pass",
+      "failure": "DownloadsSmoke line 120: resumed broken.bin did not reach Completed within existing 20-second fixture timeout after successful Range response. Same-source full PR CI passed. No assertions weakened; original intermittent download issue remains open."
+    }
+  ],
+  "originalUserSessionReplayed": false,
+  "nativeSameHResultReproduced": true,
+  "fixed": "Missing successful terminal-state tracking, unbounded all-at-once history reset and duplicate Fetch-ID handling; safe protocol-operation metadata. Unknown/live failures remain fail-closed.",
+  "officialErrorReference": {
+    "source": "https://raw.githubusercontent.com/microsoft/win32metadata/main/generation/WinSDK/RecompiledIdlHeaders/shared/winerror.h",
+    "symbol": "E_INVALIDARG",
+    "value": "0x80070057",
+    "meaning": "One or more arguments are invalid"
+  },
+  "protocolReference": "https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol/master/json/browser_protocol.json",
+  "checks": {
+    "coreTests": 687,
+    "javascriptTests": 109,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "fetchRequestLifetimeRegression": "Pass: expired native Fetch ID returns 0x80070057; duplicate and completed requests do not stop profile; redirects work; fourteen controllers survive 112 aborts and valid follow-ups; same HRESULT without terminal proof invokes failure callback",
+    "dpi": "100/125% DesktopScale; 150/200% SyntheticWM_DPICHANGED",
+    "installer": "Pass: per-user install/uninstall/reinstall and managed/unmanaged data preservation",
+    "runtimeVersion": "155.0.4283.62",
+    "fullNativeSuite": "Pass in PR CI and exact-tag fresh release CI, including downloads and DPI",
+    "profileProtectionDpi": [
+      {
+        "requestedPercent": 100,
+        "mode": "DesktopScale",
+        "nativeDpi": 96,
+        "wpfDpi": 96,
+        "bitmapWidth": 564,
+        "bitmapHeight": 399,
+        "visibleButtons": 3,
+        "result": "Pass"
+      },
+      {
+        "requestedPercent": 125,
+        "mode": "DesktopScale",
+        "nativeDpi": 120,
+        "wpfDpi": 120,
+        "bitmapWidth": 707,
+        "bitmapHeight": 498,
+        "visibleButtons": 3,
+        "result": "Pass"
+      },
+      {
+        "requestedPercent": 150,
+        "mode": "SyntheticWM_DPICHANGED",
+        "nativeDpi": 120,
+        "wpfDpi": 144,
+        "bitmapWidth": 852,
+        "bitmapHeight": 598,
+        "visibleButtons": 3,
+        "result": "Pass"
+      },
+      {
+        "requestedPercent": 200,
+        "mode": "SyntheticWM_DPICHANGED",
+        "nativeDpi": 120,
+        "wpfDpi": 192,
+        "bitmapWidth": 1026,
+        "bitmapHeight": 741,
+        "visibleButtons": 3,
+        "result": "Pass"
+      }
+    ]
+  },
+  "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39134759947",
+  "duplicateMainCi": "Cancelled after same-source full PR success and exact-tag full release CI started; no checks skipped in release.",
+  "releaseAttempts": [
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39134050157",
+      "result": "failure",
+      "fetchRequestLifetimeRegression": "Pass",
+      "failure": "Unchanged DownloadsSmoke line 108 timed out awaiting Interrupted/resumable broken.bin within 20 seconds. Browser retried truncated Range responses but did not deliver expected terminal state before timeout. No archive published. Same source full PR CI passed; fresh exact-tag release dispatch requested without test/assertion changes."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39134759947",
+      "result": "success",
+      "freshExactTagDispatch": true,
+      "sourceAndAssertionsChanged": false
+    }
+  ],
+  "release": "https://github.com/qenuternis2/allmail/releases/tag/v0.1.66",
+  "prerelease": true,
+  "releaseWorkflowConclusion": "success",
+  "assets": [
+    {
+      "name": "SecureBrowser-0.1.66-proxy-win-x64.zip",
+      "sha256": "32936e94d2169de504e02de5614835e7d29c376ebd074da77fd5b2b36bfeb8d8",
+      "bytes": 70625759
+    },
+    {
+      "name": "SecureBrowser-0.1.66-proxy-win-x64.zip.sha256",
+      "sha256": "f3a9876beb2451ada821c2aa12b3e38f818f723ee2eec1337f44f6f8d2ee44db",
+      "bytes": 106
+    },
+    {
+      "name": "SecureBrowser-0.1.66-setup-win-x64.exe",
+      "sha256": "f6e3aa9431c850379a3110ed1a28c32b3226e5c0031c7e35abb5b2398389bab9",
+      "bytes": 51011786
+    },
+    {
+      "name": "SecureBrowser-0.1.66-setup-win-x64.exe.sha256",
+      "sha256": "8e1dd80ab0ee075abee08d31252a17a7d40928ed417462f8068dd5435e0878a6",
+      "bytes": 106
+    }
+  ],
+  "zipCrc": "Pass",
+  "assetAndSidecarHashes": "Pass",
+  "bundledProfileCrashRegression": "Pass",
+  "bundledControlledFailureRegression": "Pass",
+  "bundledFetchRequestLifetimeRegression": "Pass",
+  "bundledProfileCrashDpi": "Pass",
+  "limitations": [
+    "100/125% DesktopScale; 150/200% SyntheticWM_DPICHANGED",
+    "win-x64 emulated on Windows 11 ARM64; no native x64 hardware verification",
+    "Narrator speech and manual Notepad/Explorer activation not verified",
+    "Captures WebView2 process failures, not host/Windows termination or arbitrary JavaScript exceptions",
+    "Original user 1h52 session not replayed; native expired Fetch ID and concrete request-lifetime cases tested",
+    "Existing intermittent download/HostCrash smoke failures remain documented in prior acceptance reports"
+  ],
+  "downloadVerification": "GitHub release asset API; all four asset digests and ZIP/EXE sidecars match; ZIP CRC and new native test marker verified. Binaries not executed in Linux workspace."
+}
