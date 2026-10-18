@@ -74,6 +74,13 @@ public partial class MainWindow : Window, IBrowserViewHost
     {
         _lifecycle = new ProfileLifecycleService(_repository, engine, _credentials, _paths);
         _engine = engine as WebView2Engine;
+        if (_engine is not null)
+            _engine.ProfileCrashed += notification => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_shutdownConfirmed || !IsLoaded) return;
+                StatusBarText.Text = ProfileCrashReport.Summary(notification.Failure);
+                new ProfileCrashWindow(this, _repository.Get(notification.Context.ProfileId)?.DisplayName, notification).Show();
+            }));
         _lifecycle.StateChanged += state => Dispatcher.InvokeAsync(() => OnStateChanged(state));
         Title = "SecureBrowser"
             + " — " + FingerprintProbePage.ApplicationVersion;

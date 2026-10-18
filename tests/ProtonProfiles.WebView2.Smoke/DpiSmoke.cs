@@ -14,6 +14,7 @@ using ProtonProfiles.App.Dialogs;
 using ProtonProfiles.App.ViewModels;
 using ProtonProfiles.Core;
 using ProtonProfiles.Core.Credentials;
+using ProtonProfiles.Core.Diagnostics;
 using ProtonProfiles.Core.Lifecycle;
 using ProtonProfiles.Core.Model;
 using ProtonProfiles.Core.Navigation;
@@ -116,6 +117,12 @@ internal static class DpiSmoke
                 groups.Show();
                 try { await Scale(groups, target, real); Check(groups, "groups", percent, mode); }
                 finally { groups.Close(); }
+                var crash = new ProfileCrashWindow(shell, "Профиль · длинное имя для проверки отчёта", new(
+                    new(profile.Id, 1), new(ProfileCrashKind.RenderProcessExited, ProfileCrashReason.Crashed, -1),
+                    Path.Combine(paths.LogsRoot, "CrashReports", "SecureBrowser-crash-example.json"), null));
+                crash.Show();
+                try { await Scale(crash, target, real); Check(crash, "profile-crash", percent, mode); }
+                finally { crash.Close(); }
                 Exception? failure = null;
                 _ = shell.Dispatcher.BeginInvoke(new Action(async () =>
                 {

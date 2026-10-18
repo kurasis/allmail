@@ -2,8 +2,11 @@ using Microsoft.Web.WebView2.Wpf;
 using ProtonProfiles.Core.Lifecycle;
 using ProtonProfiles.Core.Model;
 using ProtonProfiles.Core.Permissions;
+using ProtonProfiles.Core.Diagnostics;
 
 namespace ProtonProfiles.App.Browser;
+
+public sealed record ProfileCrashNotification(GenerationContext Context, ProfileCrashFailure Failure, string? ReportPath, string? SaveError);
 
 public enum DownloadPhase { InProgress, Completed, Interrupted, Cancelled, Paused }
 
