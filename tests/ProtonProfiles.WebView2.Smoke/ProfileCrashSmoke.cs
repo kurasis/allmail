@@ -103,6 +103,37 @@ internal static class ProfileCrashSmoke
             await Open(); Require((await lifecycle.CloseAsync(profile.Id)).Outcome == CloseOutcome.Closed, "final normal close");
             await Task.Delay(100);
             Require(notices.Count == 5 && Directory.GetFiles(store.DirectoryPath, "*.json").Length == 4, "no duplicate browser-exit or normal-close report");
+            await Open();
+            var intercepted = ClientHintsRequests.ForCore(Session().Views[0].CoreWebView2, () => true, null, stripClientHints: false);
+            var diagnostic = (Action<Exception>)typeof(ClientHintsRequests).GetField("_failureDiagnostic", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(intercepted)!;
+            var stop = (Func<string, Task>)typeof(ClientHintsRequests).GetField("_onFailure", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(intercepted)!;
+            var comFailure = new System.Runtime.InteropServices.COMException("Class not registered https://private.example.invalid/?token=private-token", unchecked((int)0x80040154));
+            // Inject the same HRESULT into the installed production failure callbacks, without changing COM registration.
+            diagnostic(comFailure);
+            await stop("Не удалось ограничить HTTP Client Hints: Class not registered");
+            await WaitNotice(6, true);
+            Require(lifecycle.GetState(profile.Id).Phase == LifecyclePhase.Closed, "protection failure remains fail-closed");
+            Require(notices[^1].Failure is { Kind: ProfileCrashKind.ProtectionFailed, Area: ProfileFailureArea.HttpClientHints, HResult: unchecked((int)0x80040154) },
+                "Client Hints report preserves component and HRESULT");
+            var controlledJson = await File.ReadAllTextAsync(notices[^1].ReportPath!);
+            Require(!controlledJson.Contains("private.example.invalid", StringComparison.Ordinal), "COM error message excluded");
+            CloseDialogs(); await Open();
+            diagnostic(comFailure); await stop("stale protection callback");
+            Require(lifecycle.GetState(profile.Id).Phase == LifecyclePhase.Open && notices.Count == 6, "old failure callback cannot stop reopened profile or duplicate report");
+            await lifecycle.CloseAsync(profile.Id);
+            repository.Update(profile with { BrowserTimeZoneAuto = true }); // No GeoIP database exists in this isolated fixture.
+            Require((await lifecycle.OpenAsync(profile.Id)).Outcome == OpenOutcome.Failed, "technical startup failure before browser creation");
+            await WaitNotice(7, true);
+            Require(notices[^1].Failure.Kind == ProfileCrashKind.StartupFailed, "technical startup failure has report and window");
+            CloseDialogs();
+            repository.Update(profile);
+            await Open();
+            var genericFailure = ClientHintsRequests.ForCore(Session().Views[0].CoreWebView2, () => true, null, stripClientHints: false);
+            var genericStop = (Func<string, Task>)typeof(ClientHintsRequests).GetField("_onFailure", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(genericFailure)!;
+            await genericStop("privacy guard failure without managed exception");
+            await WaitNotice(8, true);
+            Require(notices[^1].Failure is { Kind: ProfileCrashKind.ProtectionFailed, Area: ProfileFailureArea.PrivacyProtection, HResult: null }, "generic protection stop has report without fabricated error code");
+            CloseDialogs();
             foreach (var file in Directory.GetFiles(store.DirectoryPath, "*.json"))
             {
                 var json = await File.ReadAllTextAsync(file); using var parsed = JsonDocument.Parse(json);
@@ -110,6 +141,7 @@ internal static class ProfileCrashSmoke
                     Require(!json.Contains(secret, StringComparison.OrdinalIgnoreCase), "shareable report excludes private fixture data");
             }
             Console.WriteLine("PASS: profile crash reports: two real renderer crashes, multi-tab browser crash deduplicated, reopened generation reports again, normal close excluded, disk failure still cleans up and displays actionable dialog, throwing subscriber isolated, JSON privacy allowlist.");
+            Console.WriteLine("PASS: controlled profile failure reports: injected Client Hints COM 0x80040154 reaches installed production reporting/stop callbacks, report and actionable window, fail-closed cleanup, no duplicate, stale callback ignored; real missing-database startup failure before browser creation and generic protection failure also report; exception message excluded. Original COM failure on user PC not reproduced.");
         }
         finally
         {

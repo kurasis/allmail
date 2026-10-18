@@ -42,6 +42,26 @@ public sealed class ProfileCrashReportTests : IDisposable
     }
 
     [Fact]
+    public async Task Protection_and_startup_reports_keep_hresult_and_component_but_not_exception_text()
+    {
+        var error = new System.Runtime.InteropServices.COMException(
+            "Class not registered https://private.example.invalid/?token=private-token C:\\Users\\private-user\\data private@example.invalid",
+            unchecked((int)0x80040154));
+        foreach (var failure in new[] { ProfileCrashFailure.Protection(ProfileFailureArea.HttpClientHints, error), ProfileCrashFailure.Startup(error) })
+        {
+            var file = await new ProfileCrashReportStore(_paths).SaveAsync(Report() with { Failure = failure });
+            var json = await File.ReadAllTextAsync(file);
+            Assert.DoesNotContain("private", json, StringComparison.OrdinalIgnoreCase);
+            using var parsed = JsonDocument.Parse(json);
+            var captured = parsed.RootElement.GetProperty("Failure");
+            Assert.Equal(unchecked((int)0x80040154), captured.GetProperty("HResult").GetInt32());
+            Assert.Equal("0x80040154", captured.GetProperty("HResultHex").GetString());
+            Assert.Equal(failure.Area.ToString(), captured.GetProperty("Area").GetString());
+            Assert.NotEmpty(ProfileCrashReport.Summary(failure));
+        }
+    }
+
+    [Fact]
     public async Task Concurrent_crashes_keep_separate_complete_reports_and_no_temporary_files()
     {
         var store = new ProfileCrashReportStore(_paths);

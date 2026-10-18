@@ -28,6 +28,10 @@ public sealed class ProfileCrashWindow : Window
             root.Children.Add(new TextBlock { Text = profileName, TextWrapping = TextWrapping.Wrap, MaxHeight = 50, TextTrimming = TextTrimming.CharacterEllipsis });
         root.Children.Add(new TextBlock { Text = ProfileCrashReport.Summary(notification.Failure), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 8) });
         root.Children.Add(new TextBlock { Text = $"Тип: {notification.Failure.Kind}; причина: {notification.Failure.Reason}; код: {notification.Failure.ExitCode?.ToString() ?? "не указан"}.", TextWrapping = TextWrapping.Wrap });
+        if (notification.Failure.Kind is ProfileCrashKind.ProtectionFailed or ProfileCrashKind.StartupFailed)
+            root.Children.Add(new TextBlock { Text = $"Компонент: {notification.Failure.Area}; HRESULT: {notification.Failure.HResultHex ?? "не указан"}.", TextWrapping = TextWrapping.Wrap });
+        if (notification.Failure.HResult == unchecked((int)0x80040154))
+            root.Children.Add(new TextBlock { Text = "WebView2 вернул Class not registered — ошибку регистрации COM. Пришлите отчёт; обновление или восстановление WebView2 Runtime может помочь.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
         var status = new TextBlock { Text = notification.SaveError ?? "Отчёт сохранён локально. Пришлите JSON-файл для разбора ошибки. Пароли, адреса сайтов и содержимое страниц в него не включены; автоматической отправки нет.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 8) };
         root.Children.Add(status);
         if (notification.ReportPath is { } path)

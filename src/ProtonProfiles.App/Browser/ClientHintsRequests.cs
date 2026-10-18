@@ -11,16 +11,19 @@ internal sealed class ClientHintsRequests
     private readonly CoreWebView2 _core;
     private readonly Func<bool> _current;
     private readonly Func<string,Task>? _onFailure;
+    private Action<Exception>? _failureDiagnostic;
     private readonly HashSet<string> _sessions = [];
     private readonly HashSet<(string Session,string NetworkId)> _failed = [];
     private static readonly ConditionalWeakTable<CoreWebView2,ClientHintsRequests> Instances = new();
     private bool _stripClientHints;
     private bool _collectorConfigured;
     public void EnableCollector() => _collectorConfigured=true;
-    public static ClientHintsRequests ForCore(CoreWebView2 core,Func<bool> current,Func<string,Task>? onFailure,bool stripClientHints=true)
+    public static ClientHintsRequests ForCore(CoreWebView2 core,Func<bool> current,Func<string,Task>? onFailure,bool stripClientHints=true,
+        Action<Exception>? failureDiagnostic=null)
     {
         var instance=Instances.GetValue(core,c=>new ClientHintsRequests(c,current,onFailure));
         instance._stripClientHints |= stripClientHints;
+        if (failureDiagnostic is not null) instance._failureDiagnostic = failureDiagnostic;
         return instance;
     }
     private ClientHintsRequests(CoreWebView2 core,Func<bool> current,Func<string,Task>? onFailure)
@@ -111,7 +114,12 @@ internal sealed class ClientHintsRequests
                 try { await CallAsync(e.SessionId,"Fetch.failRequest",JsonSerializer.Serialize(new {requestId,errorReason="BlockedByClient"})).WaitAsync(TimeSpan.FromSeconds(5)); }
                 catch { /* Teardown or an already-completed request. */ }
             if (_onFailure is not null)
-                try { await _onFailure("Не удалось ограничить HTTP Client Hints: " + ex.Message); }
+                try
+                {
+                    // The report receives the exception's numeric HRESULT, never its request-bearing message.
+                    try { _failureDiagnostic?.Invoke(ex); } catch { /* Reporting must not prevent fail-closed cleanup. */ }
+                    await _onFailure("Не удалось ограничить HTTP Client Hints: " + ex.Message);
+                }
                 catch { /* Host teardown must not escape the async event handler. */ }
         }
     }

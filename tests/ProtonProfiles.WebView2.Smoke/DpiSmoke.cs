@@ -123,6 +123,13 @@ internal static class DpiSmoke
                 crash.Show();
                 try { await Scale(crash, target, real); Check(crash, "profile-crash", percent, mode); }
                 finally { crash.Close(); }
+                var protectionFailure = new ProfileCrashWindow(shell, "Профиль · HTTP Client Hints", new(
+                    new(profile.Id, 1), ProfileCrashFailure.Protection(ProfileFailureArea.HttpClientHints,
+                        new System.Runtime.InteropServices.COMException("Class not registered", unchecked((int)0x80040154))),
+                    Path.Combine(paths.LogsRoot, "CrashReports", "SecureBrowser-protection-failure-example.json"), null));
+                protectionFailure.Show();
+                try { await Scale(protectionFailure, target, real); Check(protectionFailure, "profile-protection-failure", percent, mode); }
+                finally { protectionFailure.Close(); }
                 Exception? failure = null;
                 _ = shell.Dispatcher.BeginInvoke(new Action(async () =>
                 {
