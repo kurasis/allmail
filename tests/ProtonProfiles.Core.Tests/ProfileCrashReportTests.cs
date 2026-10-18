@@ -1,0 +1,76 @@
+using System.Text.Json;
+using ProtonProfiles.Core.Diagnostics;
+using ProtonProfiles.Core.Model;
+using ProtonProfiles.Core.Storage;
+
+namespace ProtonProfiles.Core.Tests;
+
+public sealed class ProfileCrashReportTests : IDisposable
+{
+    private readonly ManagedPaths _paths = new(Path.Combine(Path.GetTempPath(), "crash-reports-" + Guid.NewGuid().ToString("N")));
+    private static readonly EnvironmentInfo Environment = new("0.1.64", "Core", "1.0.4258.31", "154.0.1.2", "Windows 11", ".NET 10", "X64");
+
+    [Fact]
+    public async Task Report_uses_allowlist_and_preserves_failure_evidence_without_profile_data()
+    {
+        var id = Guid.NewGuid();
+        var profile = new ProfileConfig
+        {
+            Id = id, DisplayName = "private-label", EmailLabel = "private@example.invalid",
+            TestStartUrl = "https://private.example.invalid/account?token=private-token",
+            CustomUserAgent = "private-user-agent", BrowserTimeZoneId = "private-time-zone",
+            Proxy = new(null, ProxyAuthMode.Basic, "private-credential-reference"),
+            GraphicsPolicy = GraphicsPolicy.StrictFingerprintExperimental,
+            PrivacyExceptions = PrivacyException.CanvasTextMetrics,
+        };
+        var failure = new ProfileCrashFailure(ProfileCrashKind.RenderProcessExited, ProfileCrashReason.OutOfMemory, -1073741819);
+        var report = ProfileCrashReport.Capture(Environment, failure, profile, TimeSpan.FromMinutes(3), true, 2);
+        var store = new ProfileCrashReportStore(_paths);
+        var file = await store.SaveAsync(report);
+        var json = await File.ReadAllTextAsync(file);
+        foreach (var secret in new[] { id.ToString(), "private-label", "private@example.invalid", "private.example.invalid", "private-token", "private-user-agent", "private-time-zone", "private-credential-reference", _paths.Root })
+            Assert.DoesNotContain(secret, json, StringComparison.OrdinalIgnoreCase);
+        using var parsed = JsonDocument.Parse(json);
+        Assert.Equal(1, parsed.RootElement.GetProperty("SchemaVersion").GetInt32());
+        var captured = parsed.RootElement.GetProperty("Failure");
+        Assert.Equal("RenderProcessExited", captured.GetProperty("Kind").GetString());
+        Assert.Equal("OutOfMemory", captured.GetProperty("Reason").GetString());
+        Assert.Equal(-1073741819, captured.GetProperty("ExitCode").GetInt32());
+        Assert.Equal(2, parsed.RootElement.GetProperty("OpenTabs").GetInt32());
+        Assert.Equal("CanvasTextMetrics", parsed.RootElement.GetProperty("PrivacyExceptions").GetString());
+        Assert.StartsWith(store.DirectoryPath + Path.DirectorySeparatorChar, file, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Concurrent_crashes_keep_separate_complete_reports_and_no_temporary_files()
+    {
+        var store = new ProfileCrashReportStore(_paths);
+        var files = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => store.SaveAsync(Report())));
+        Assert.Equal(20, files.Distinct().Count());
+        Assert.Equal(20, Directory.GetFiles(store.DirectoryPath).Length);
+        foreach (var file in files) { using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file)); }
+        // Reset/deletion of a profile directory cannot remove independent crash evidence.
+        var profileDirectory = _paths.ProfileDirectory(Guid.NewGuid());
+        Directory.CreateDirectory(profileDirectory); Directory.Delete(profileDirectory, true);
+        Assert.All(files, file => Assert.True(File.Exists(file)));
+    }
+
+    [Fact]
+    public async Task Unwritable_destination_leaves_existing_data_untouched_and_can_be_retried()
+    {
+        var store = new ProfileCrashReportStore(_paths);
+        Directory.CreateDirectory(_paths.LogsRoot);
+        await File.WriteAllTextAsync(store.DirectoryPath, "existing-data"); // A file blocks the directory, also under root in Linux CI.
+        await Assert.ThrowsAsync<IOException>(() => store.SaveAsync(Report()));
+        Assert.Equal("existing-data", await File.ReadAllTextAsync(store.DirectoryPath));
+        File.Delete(store.DirectoryPath);
+        Assert.True(File.Exists(await store.SaveAsync(Report())));
+        Assert.Empty(Directory.GetFiles(store.DirectoryPath, "*.tmp"));
+    }
+
+    private static ProfileCrashReport Report() => ProfileCrashReport.Capture(Environment,
+        new(ProfileCrashKind.BrowserProcessExited, ProfileCrashReason.Unexpected, null),
+        new ProfileConfig { Id = Guid.NewGuid(), DisplayName = "not-exported" }, TimeSpan.FromSeconds(4), true, 1);
+
+    public void Dispose() { if (Directory.Exists(_paths.Root)) Directory.Delete(_paths.Root, true); }
+}

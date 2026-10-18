@@ -32,6 +32,7 @@ public sealed class WebView2Engine : IBrowserEngine
     private readonly NavigationPolicy _navigation;
     private readonly ICredentialStore _credentials;
     internal Action<string>? PrivacyDiagnostic { get; set; }
+    public event Action<ProfileCrashNotification>? ProfileCrashed;
 
     public WebView2Engine(IBrowserViewHost host, ManagedPaths paths, PermissionPolicy permissions, NavigationPolicy navigation, ICredentialStore credentials)
     {
@@ -159,6 +160,7 @@ public sealed class WebView2Engine : IBrowserEngine
         var tabsStore = new BrowserTabsStore(_paths);
         var savedTabs = tabsStore.Load(context.ProfileId);
         var session = new WebView2Session(context, environment, _host) { Request = request, Config = config, TabsStore = tabsStore, ProxyRelay = relay };
+        session.CrashDetected = failure => CaptureCrash(session, config, failure);
 
         session.CreateEmptyTabAsync = () => OpenTabAsync(session);
 
@@ -482,7 +484,8 @@ public sealed class WebView2Engine : IBrowserEngine
 
         core.ProcessFailed += async (_, e) =>
         {
-            if (!IsCurrentView()) return;
+            if (session.IsClosing || !request.IsCurrentGeneration(ctx)
+                || session.FindView(core) is not { } failedView || !session.OwnsDownloadView(failedView)) return;
             if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
             {
                 // Release dead controllers so the environment can signal resource exit.
@@ -502,6 +505,33 @@ public sealed class WebView2Engine : IBrowserEngine
         await InstallPageGuardAsync(core, session, config, request, preserveUnnavigated: childWindow,
             scope: authenticationConfigured ? WebRtcReadbackScope.MainDocument : WebRtcReadbackScope.ChildDocument);
         if (!childWindow) await VerifyGraphicsRestrictionAsync(core, config);
+    }
+
+    private void CaptureCrash(WebView2Session session, ProfileConfig config, ProfileCrashFailure failure)
+    {
+        // Snapshot before disposal; disk I/O and UI notification must not block native crash cleanup.
+        var report = ProfileCrashReport.Capture(new EnvironmentInfo(
+            FingerprintProbePage.ApplicationVersion, Capabilities.IsExperimentalNetworking ? "ExperimentalProxy" : "Core",
+            SdkVersion, session.RuntimeVersion, System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+            System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString()),
+            failure, config, session.Uptime, session.StartupCompleted, session.Views.Count);
+        _ = SaveCrashAsync(session.Context, report);
+    }
+
+    private async Task SaveCrashAsync(GenerationContext context, ProfileCrashReport report)
+    {
+        string? path = null;
+        string? error = null;
+        try { path = await Task.Run(() => new ProfileCrashReportStore(_paths).SaveAsync(report)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { error = "Не удалось сохранить отчёт. Проверьте свободное место и доступ к папке журналов."; }
+        var notification = new ProfileCrashNotification(context, report.Failure, path, error);
+        foreach (Action<ProfileCrashNotification> subscriber in ProfileCrashed?.GetInvocationList() ?? [])
+        {
+            try { subscriber(notification); }
+            catch (Exception e) { PrivacyDiagnostic?.Invoke("Crash report notification failed: " + e.GetType().Name); }
+        }
     }
 
     private static bool IsViewCurrent(WebView2Session session, BrowserStartRequest request, CoreWebView2 core) =>

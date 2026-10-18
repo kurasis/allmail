@@ -40,6 +40,10 @@ public sealed class WebView2Session : IBrowserSession
     internal AuthenticatedProxyRelay? ProxyRelay { get; set; }
     internal BrowserTabsStore? TabsStore { get; set; }
     internal bool StartupCompleted { get; set; }
+    internal Action<ProfileCrashFailure>? CrashDetected { get; set; }
+    private bool _browserCrashReported;
+    private readonly System.Diagnostics.Stopwatch _uptime = System.Diagnostics.Stopwatch.StartNew();
+    internal TimeSpan Uptime => _uptime.Elapsed;
 
     public GenerationContext Context { get; }
     public Task ProcessExited => _exited.Task;
@@ -93,14 +97,36 @@ public sealed class WebView2Session : IBrowserSession
     {
         ExitKind = e.BrowserProcessExitKind;
         _environment.BrowserProcessExited -= OnBrowserProcessExited;
+        if (!_closing && ExitKind == CoreWebView2BrowserProcessExitKind.Failed)
+            ReportCrash(new ProfileCrashFailure(ProfileCrashKind.BrowserProcessExited, ProfileCrashReason.Unexpected, null, ProfileCrashSource.BrowserEnvironment));
         _exited.TrySetResult();
     }
+
+    private void ReportCrash(ProfileCrashFailure failure)
+    {
+        if (_closing || Request is { } request && !request.IsCurrentGeneration(Context)) return;
+        if (failure.Kind == ProfileCrashKind.BrowserProcessExited)
+        {
+            if (_browserCrashReported) return;
+            _browserCrashReported = true; // ProcessFailed on several tabs and BrowserProcessExited describe one incident.
+        }
+        CrashDetected?.Invoke(failure);
+    }
+
+    private void ReportCrash(CoreWebView2ProcessFailedEventArgs e, ProfileCrashSource source = ProfileCrashSource.ProfileTab) => ReportCrash(new ProfileCrashFailure(
+        Enum.TryParse<ProfileCrashKind>(e.ProcessFailedKind.ToString(), out var kind) ? kind : ProfileCrashKind.UnknownProcessExited,
+        Enum.TryParse<ProfileCrashReason>(e.Reason.ToString(), out var reason) ? reason : ProfileCrashReason.Unknown,
+        e.ExitCode, e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited ? ProfileCrashSource.BrowserEnvironment : source));
 
     internal void SetMainView(WebView2 view) => _views.Add(view);
     internal void RegisterController(WebView2 view)
     {
         var core = view.CoreWebView2;
         _controllers.Add(core, view);
+        core.ProcessFailed += (_, e) =>
+        {
+            if (_controllers.ContainsKey(core)) ReportCrash(e); // Includes retained background-download controllers.
+        };
         core.SourceChanged += (_, _) => RememberAddress(view, core.Source);
         core.NavigationStarting += (_, e) => { if (!e.Cancel) RememberAddress(view, e.Uri); };
     }
@@ -214,8 +240,9 @@ public sealed class WebView2Session : IBrowserSession
         core.NewWindowRequested += (_, e) => e.Handled = true;
         core.PermissionRequested += (_, e) => { e.Handled = true; e.SavesInProfile = false; e.State = CoreWebView2PermissionState.Deny; };
         core.DownloadStarting += (_, e) => e.Cancel = true;
-        core.ProcessFailed += (_, _) =>
+        core.ProcessFailed += (_, e) =>
         {
+            ReportCrash(e, ProfileCrashSource.PermissionGuard);
             if (!_closing) window.Dispatcher.BeginInvoke(new Action(async () => await StopAfterGuardLossAsync()));
         };
         await RefreshHardwarePermissionsAsync(config, diagnostic);
