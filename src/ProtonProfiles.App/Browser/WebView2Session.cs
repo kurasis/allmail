@@ -375,7 +375,10 @@ public sealed class WebView2Session : IBrowserSession
         if (_downloads.Remove(view, out var downloads))
             foreach (var download in downloads.ToArray()) download.Close("Профиль закрыт.");
         foreach (var core in _controllers.Where(pair => ReferenceEquals(pair.Value, view)).Select(pair => pair.Key).ToArray())
+        {
+            ClientHintsRequests.Release(core);
             _controllers.Remove(core);
+        }
         view.Dispose();
         _downloadPages.Children.Remove(view);
         if (_backgroundViews.Count == 0 && _downloadWindow is { } window)

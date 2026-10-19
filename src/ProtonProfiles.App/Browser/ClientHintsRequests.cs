@@ -18,7 +18,14 @@ internal sealed class ClientHintsRequests
     private static readonly ConditionalWeakTable<CoreWebView2,ClientHintsRequests> Instances = new();
     private bool _stripClientHints;
     private bool _collectorConfigured;
+    private bool _closed;
     public void EnableCollector() => _collectorConfigured=true;
+    internal static void Release(CoreWebView2? core)
+    {
+        if (core is null || !Instances.TryGetValue(core, out var instance)) return;
+        instance._closed = true;
+        instance._sessions.Clear();
+    }
     public static ClientHintsRequests ForCore(CoreWebView2 core,Func<bool> current,Func<string,Task>? onFailure,bool stripClientHints=true,
         Action<Exception>? failureDiagnostic=null)
     {
@@ -30,12 +37,13 @@ internal sealed class ClientHintsRequests
     private ClientHintsRequests(CoreWebView2 core,Func<bool> current,Func<string,Task>? onFailure)
     {
         _core=core;
-        _current=()=>{try{return current() && core.BrowserProcessId>0;}catch{return false;}};
+        _current=()=>{try{return !_closed && current() && core.BrowserProcessId>0;}catch{return false;}};
         _onFailure=onFailure;
         core.GetDevToolsProtocolEventReceiver("Fetch.requestPaused").DevToolsProtocolEventReceived += Paused;
         foreach (var name in new[] { "Network.loadingFailed", "Network.loadingFinished" })
             core.GetDevToolsProtocolEventReceiver(name).DevToolsProtocolEventReceived += (_,e) =>
         {
+            if (!_current()) return;
             var session = e.SessionId;
             if (!_sessions.Contains(session)) return;
             using var document=JsonDocument.Parse(e.ParameterObjectAsJson);
@@ -45,6 +53,7 @@ internal sealed class ClientHintsRequests
     }
     public async Task ConfigureAsync(string? session=null)
     {
+        ObjectDisposedException.ThrowIf(_closed, this);
         if (_sessions.Contains(session ?? "")) return;
         _sessions.Add(session ?? "");
         await CallAsync(session,"Network.enable","{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0,\"maxPostDataSize\":0}");
@@ -61,8 +70,9 @@ internal sealed class ClientHintsRequests
     private async void Paused(object? sender,CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
     {
         // Do not retain COM event args across awaits: a controller/target can disappear during navigation.
+        if (!_current()) return;
         var session = e.SessionId;
-        if (!_sessions.Contains(session) || !_current()) return;
+        if (!_sessions.Contains(session)) return;
         string json;
         try { json = e.ParameterObjectAsJson; }
         catch (Exception error)
@@ -127,7 +137,7 @@ internal sealed class ClientHintsRequests
             if (registered && requestId is not null) _requests.Complete(session, requestId);
         }
     }
-    private async Task HandleFailureAsync(string session, string? requestId, string? networkId, Exception ex,
+    internal async Task HandleFailureAsync(string session, string? requestId, string? networkId, Exception ex,
         BrowserProtocolOperation operation, bool headersChanged)
     {
         if (!_current() || !_sessions.Contains(session)) return;
@@ -142,15 +152,21 @@ internal sealed class ClientHintsRequests
             if (!_current() || !_sessions.Contains(session) || _requests.IsTerminal(session, networkId)) return;
         }
         var blocked = false;
+        int? blockHResult = null;
         if (requestId is not null)
             try { await CallAsync(session,"Fetch.failRequest",JsonSerializer.Serialize(new {requestId,errorReason="BlockedByClient"})).WaitAsync(TimeSpan.FromSeconds(5)); blocked = true; }
-            catch { /* Teardown or an already-completed request. */ }
+            catch (Exception blockError) { blockHResult = blockError.HResult; }
+        // Closing a controller can finish the pending command asynchronously. Revalidate
+        // AFTER that await, before reporting/stopping the rest of the profile. A terminal
+        // event caused by our own successful block is not evidence of an earlier cancellation.
+        if (!_current() || !_sessions.Contains(session) || !blocked && _requests.IsTerminal(session, networkId)) return;
         if (_onFailure is not null)
             try
             {
                 // The report receives the exception's numeric HRESULT, never its request-bearing message.
                 try { _failureDiagnostic?.Invoke(new BrowserProtocolException(ex,
-                    new(operation, headersChanged, networkId is not null, session.Length > 0, blocked))); }
+                    new(operation, headersChanged, networkId is not null, session.Length > 0, blocked)
+                    { BlockRequestHResult = blockHResult })); }
                 catch { /* Reporting must not prevent fail-closed cleanup. */ }
                 await _onFailure("Не удалось ограничить HTTP Client Hints: " + ex.Message);
             }

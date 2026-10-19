@@ -62,6 +62,16 @@ internal static class FetchRequestSmoke
             await Navigate(core, server.Uri + "fetch-redirect");
             Require(core.Source == server.Uri + "echo?redirected=1" && failures.Count == 0, "real redirect hop is not mistaken for duplicate Fetch delivery");
 
+            // FailRequest itself yields to native IPC. A controller/generation may become
+            // obsolete during this second await, after the initial error-state checks.
+            var retiring = interceptor.HandleFailureAsync("", "invalid-retiring-fetch-fixture", null, nativeError,
+                BrowserProtocolOperation.ContinueRequest, false);
+            Require(!retiring.IsCompleted, "native failRequest response is pending before retirement");
+            processing = false;
+            await retiring;
+            Require(failures.Count == 0 && diagnostics.Count == 0, "retirement during native failRequest never reports/stops the remaining profile");
+            processing = true;
+
             // Same environment, fourteen controllers, real overlapping aborts and successful requests.
             for (var i = 1; i < 14; i++)
             {
@@ -83,6 +93,20 @@ internal static class FetchRequestSmoke
                 """)));
             Require(failures.Count == 0, "fourteen tabs survive 112 real aborts and subsequent requests");
 
+            var releasedView = views[^1];
+            var released = ClientHintsRequests.ForCore(releasedView.CoreWebView2, () => true, null, stripClientHints: false);
+            var closing = released.HandleFailureAsync("", "invalid-closing-fetch-fixture", null, nativeError,
+                BrowserProtocolOperation.ContinueRequest, false);
+            Require(!closing.IsCompleted, "native failure is pending before explicit controller release");
+            ClientHintsRequests.Release(releasedView.CoreWebView2);
+            ClientHintsRequests.Release(releasedView.CoreWebView2); // Idempotent; browser environment is still alive.
+            await closing;
+            await released.HandlePausedAsync("", payload!);
+            try { await released.ConfigureAsync(); throw new InvalidOperationException("Released interceptor was rearmed."); }
+            catch (ObjectDisposedException) { }
+            Require(failures.Count == 0 && diagnostics.Count == 0, "released controller ignores late errors and Fetch events even with a live browser PID");
+            releasedView.Dispose(); views.Remove(releasedView); grid.Children.Remove(releasedView);
+
             var held = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             core.GetDevToolsProtocolEventReceiver("Fetch.requestPaused").DevToolsProtocolEventReceived += (_, e) =>
             {
@@ -91,14 +115,21 @@ internal static class FetchRequestSmoke
             };
             processing = false; // Keep a real request paused before sending the negative control through the handler.
             core.Navigate(server.Uri + "echo?held=1");
-            var live = JsonNode.Parse(await held.Task.WaitAsync(TimeSpan.FromSeconds(10)))!;
+            var heldJson = await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var live = JsonNode.Parse(heldJson)!;
             processing = true;
             live["requestId"] = "invalid-live-fetch-fixture";
             live.AsObject().Remove("networkId"); // No terminal evidence: E_INVALIDARG alone MUST NOT be ignored.
             await interceptor.HandlePausedAsync("", live.ToJsonString());
             Require(failures.Count == 1 && diagnostics.Single() is BrowserProtocolException { HResult: unchecked((int)0x80070057), Failure.Operation: BrowserProtocolOperation.ContinueRequest },
                 "unknown/live invalid-ID still invokes fail-closed callback and safe operation diagnostics");
+            var actual = JsonNode.Parse(heldJson)!;
+            await interceptor.HandleFailureAsync("", actual["requestId"]!.GetValue<string>(), actual["networkId"]?.GetValue<string>(), nativeError,
+                BrowserProtocolOperation.ContinueRequest, true);
+            Require(failures.Count == 2 && diagnostics[^1] is BrowserProtocolException { Failure.BlockRequestSucceeded: true },
+                "a successful defensive block of a live request still reports failure; its own loadingFailed must not hide the original protection error");
             Console.WriteLine("PASS: Fetch request lifetime: expired native interception ID reproduces HRESULT 0x80070057; duplicate deliveries and loadingFinished do not disconnect profile; fourteen controllers survive 112 aborts and valid follow-ups; same HRESULT without terminal proof still invokes fail-closed callback. Original 1h52 user session not replayed.");
+            Console.WriteLine("PASS: Fetch controller lifetime: retirement while real native failRequest response is pending and explicit idempotent release suppress late failures/events; live invalid-ID and successful defensive block still report protection failure. Original 7h45 user session not replayed.");
         }
         finally
         {

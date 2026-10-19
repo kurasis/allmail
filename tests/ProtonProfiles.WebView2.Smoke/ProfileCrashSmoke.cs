@@ -72,6 +72,17 @@ internal static class ProfileCrashSmoke
         try
         {
             await Open();
+            var closingSession = Session();
+            var closingTab = await engine.OpenTabAsync(closingSession) ?? throw new InvalidOperationException("closing-tab error fixture");
+            var closedInterceptor = ClientHintsRequests.ForCore(closingTab.CoreWebView2, () => true, null, stripClientHints: false);
+            var pendingClose = closedInterceptor.HandleFailureAsync("", "invalid-closed-tab-fixture", null,
+                new System.Runtime.InteropServices.COMException("fixture", unchecked((int)0x80070057)), BrowserProtocolOperation.ContinueRequest, false);
+            Require(!pendingClose.IsCompleted, "native failRequest pending before real tab closure");
+            await closingSession.CloseTabAsync(closingTab);
+            await pendingClose;
+            Require(lifecycle.GetState(profile.Id).Phase == LifecyclePhase.Open && Session().Views.Count == 1
+                && notices.Count == 0 && !Directory.Exists(store.DirectoryPath), "real tab closure during error IPC preserves profile and emits no false crash report");
+            Console.WriteLine("PASS: production closed-tab Fetch failure: real native failRequest pending at CloseTabAsync; remaining profile stays open, no crash report.");
             Require((await lifecycle.CloseAsync(profile.Id)).Outcome == CloseOutcome.Closed, "normal close");
             await Task.Delay(100);
             Require(notices.Count == 0 && !Directory.Exists(store.DirectoryPath), "normal close produces no crash report");
