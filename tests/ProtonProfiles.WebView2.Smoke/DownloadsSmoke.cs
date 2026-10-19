@@ -204,6 +204,11 @@ internal static class DownloadsSmoke
             Require(fresh.Info.Phase == DownloadPhase.Cancelled && fresh.Reason == "Профиль закрыт.", "profile close reports cancellation");
             Console.WriteLine("PASS: native download status; real parallel known/chunked transfers; bytes/rate/ETA; stable operation counts; actual WPF pause/resume/cancel; HTTP Range payload verified; truncated response human error; cancelled save dialog; closed-tab/background pause and HTTP Range resume; last-tab blank replacement; website window.close during save choice; background controller cleanup; explicit profile close; profile isolation and stale generation action rejected; screenshots captured.");
         }
+        catch (TimeoutException)
+        {
+            host.DumpDownloadStates();
+            throw;
+        }
         finally
         {
             foreach (var session in sessions) { await session.CloseAsync(); await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(15)); host.Current.Remove(session.Context); }
@@ -249,6 +254,7 @@ internal static class DownloadsSmoke
         public bool ExpectLogFailure; public int LogFailureReports;
         public Dictionary<string, int> SaveRequests { get; } = [];
         public Dictionary<Guid, long> ProtocolCompleted { get; } = [];
+        private readonly List<CoreWebView2DownloadOperation> _observedOperations = [];
         internal Action<CoreWebView2>? ConfigureDownloadDiagnostics { get; init; }
         public Host(Window window, string directory) { _directory = directory; var root = new DockPanel(); DockPanel.SetDock(Panel, Dock.Bottom); root.Children.Add(Panel); root.Children.Add(_pages); window.Content = root; }
         public void Attach(GenerationContext context, WebView2 view)
@@ -264,12 +270,33 @@ internal static class DownloadsSmoke
                 };
                 view.CoreWebView2.GetDevToolsProtocolEventReceiver("Page.downloadProgress").DevToolsProtocolEventReceived += (_, e) =>
                 {
+                    if (ConfigureDownloadDiagnostics is null) Console.WriteLine("Download fixture protocol: " + e.ParameterObjectAsJson);
                     if (BrowserDownloadCompletion.ReadProgress(e.ParameterObjectAsJson) is { Bytes: { } bytes } progress) ProtocolCompleted[progress.Id] = bytes;
                 };
-                view.CoreWebView2.DownloadStarting += (_, download) => Console.WriteLine($"Download fixture starting: bytes={download.DownloadOperation.BytesReceived}; proposed={download.ResultFilePath}; actual={download.DownloadOperation.ResultFilePath}; uri={SafeDiagnosticUri(download.DownloadOperation.Uri)}");
+                view.CoreWebView2.DownloadStarting += (_, download) =>
+                {
+                    if (ConfigureDownloadDiagnostics is null) _observedOperations.Add(download.DownloadOperation);
+                    Console.WriteLine($"Download fixture starting: bytes={download.DownloadOperation.BytesReceived}; proposed={download.ResultFilePath}; actual={download.DownloadOperation.ResultFilePath}; uri={SafeDiagnosticUri(download.DownloadOperation.Uri)}");
+                };
                 view.CoreWebView2.NavigationCompleted += (_, navigation) =>
                 { if (navigation.IsSuccess && view.CoreWebView2.Source.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) && view.CoreWebView2.Source.EndsWith('/')) Loaded.Add(view); };
             };
+        }
+        // Read before profile cleanup cancels operations and destroys the evidence.
+        // Only the disposable loopback fixture records these native operations.
+        internal void DumpDownloadStates()
+        {
+            foreach (var operation in _observedOperations)
+            {
+                try
+                {
+                    var path = operation.ResultFilePath;
+                    var file = File.Exists(path) ? new FileInfo(path).Length.ToString(System.Globalization.CultureInfo.InvariantCulture) : "absent";
+                    Console.WriteLine($"Download fixture timeout: {Path.GetFileName(path)}; native={operation.State}; reason={operation.InterruptReason}; resume={operation.CanResume}; bytes={operation.BytesReceived}/{operation.TotalBytesToReceive}; file={file}; temporary={File.Exists(path + ".crdownload")}");
+                }
+                catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or IOException or UnauthorizedAccessException)
+                { Console.WriteLine("Download fixture timeout state unavailable: " + e.GetType().Name); }
+            }
         }
         private string SafeDiagnosticUri(string address) => ConfigureDownloadDiagnostics is null ? address : new Uri(address).GetLeftPart(UriPartial.Path);
         public void Detach(GenerationContext context, WebView2 view) => _pages.Children.Remove(view);
