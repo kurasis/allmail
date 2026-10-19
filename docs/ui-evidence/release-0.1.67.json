@@ -1,0 +1,188 @@
+{
+  "tag": "v0.1.67",
+  "branchCommit": "cff382dbeebec1b0e79d866897f26c34bac681b9",
+  "pullRequest": "https://github.com/qenuternis2/allmail/pull/16",
+  "originalUserSessionReplayed": false,
+  "originalFailure": {
+    "version": "0.1.66",
+    "runtime": "155.0.4283.62",
+    "hresult": "0x80070057",
+    "operation": "ContinueRequest",
+    "headersChanged": false,
+    "networkIdPresent": true,
+    "childSession": false,
+    "blockSucceeded": false,
+    "uptime": "07:45:33",
+    "tabs": 15
+  },
+  "fixed": "Ordinary profile tabs use native internal-header filtering without Fetch pauses. Strict policies and the separate diagnostic collector retain Fetch for exact header removal. Native guard yields only after Fetch.enable completion. Post-failure controller ownership recheck and explicit disposal release added. Exact 7h45 user session not replayed.",
+  "checks": {
+    "coreTests": 687,
+    "javascriptTests": 109,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "secondaryHresultPrivacy": "Pass: numeric/hex only; original private exception text excluded",
+    "webView2Runtime": "155.0.4283.62",
+    "directoryP95Ms": 99.35,
+    "releaseWebView2Runtime": "155.0.4283.62",
+    "releaseDirectoryP95Ms": 116.73
+  },
+  "releaseAttempts": [
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39298527365",
+      "event": "workflow_dispatch",
+      "tag": "v0.1.67",
+      "sourceCommit": "e75e380989bd030c263f7c2d6a8923d3e7b21b4a",
+      "reason": "Automatic tag push was skipped because squash message inherited the documentation-only [skip ci] marker. Explicit dispatch uses the same immutable tag with all release checks enabled.",
+      "conclusion": "failure",
+      "nativeRegression": "success; full suite including DPI and downloads",
+      "failure": "Package/installer step timed out after 5 minutes at explicit /REMOVEUSERDATA uninstall operation 5. Test artifact log ends before data-removal helper returns; SecureBrowser helper still alive at runner cleanup. Two full branch installer checks passed. Exact cause of helper wait not established; no installer or security-check change made.",
+      "artifact": "https://github.com/qenuternis2/allmail/actions/runs/39298527365/artifacts/12211292848"
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39301356230",
+      "event": "workflow_dispatch",
+      "tag": "v0.1.67",
+      "sourceCommit": "e75e380989bd030c263f7c2d6a8923d3e7b21b4a",
+      "reason": "Fresh isolated Windows 11 runner after explicit data-removal helper wait in installer fixture. Identical immutable source, full checks and security guards retained.",
+      "conclusion": "success"
+    }
+  ],
+  "branchChecks": [
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39287465145",
+      "commit": "66e3e490650f4565d07e5d500217a18dd6dd1161",
+      "result": "failure",
+      "controllerRegression": "Not run; earlier UI benchmark stopped suite",
+      "failure": "Unchanged ModernUiSmoke line 288: 105-profile search/selection p95 222.5802ms exceeded existing 200ms threshold. No threshold weakened; cause not established."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39287504088",
+      "commit": "66e3e490650f4565d07e5d500217a18dd6dd1161",
+      "result": "failure",
+      "controllerRegression": "Pass, including production closed-tab pending failRequest, raw native retirement and explicit release, live invalid-ID and successful-block controls",
+      "failure": "Unchanged DownloadsSmoke line 88: native download list UI Automation did not observe known.bin after originating tab closed; p95 UI benchmark passed at 107.34ms. Cause of intermittent visibility not established."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39289198678",
+      "commit": "eb4d2e019813307a847a6d0de9d8ecc0b0a62a9c",
+      "result": "cancelled",
+      "reason": "Superseded by native ordinary-header guard implementation; full native suite not counted as pass."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39289182597",
+      "commit": "eb4d2e019813307a847a6d0de9d8ecc0b0a62a9c",
+      "result": "cancelled",
+      "reason": "Superseded by native ordinary-header guard implementation; full native suite not counted as pass."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39290710161",
+      "commit": "4ea35168bdcef1a7ffd5631fe2377877002c311d",
+      "result": "failure",
+      "ordinaryNativeHeadersRegression": "Pass: main/child actual received GET/POST; no reserved Origin/Referer, ordinary headers and CORS preserved, zero Fetch pauses; same-instance strict upgrade strips hints",
+      "controllerRegression": "Pass: production closed tab, pending-IPC retirement/release and live-error controls",
+      "failure": "Unchanged DownloadsSmoke line 120: resumed broken.bin did not reach Completed in existing 20-second timeout. No assertion or timeout changed."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39290702526",
+      "commit": "4ea35168bdcef1a7ffd5631fe2377877002c311d",
+      "result": "failure",
+      "ordinaryNativeHeadersRegression": "Pass for initial main/child fixture; collector-specific case was missing there",
+      "controllerRegression": "Pass",
+      "failure": "Actual new native-guard regression: Program.CheckDiagnosticHeadersAsync line 662 detected reserved Origin/Referer from embedded collector. Shared policy did not explicitly override a potentially generated Referer for collector traffic; fixed in subsequent commit and earlier header fixture now enables actual collector state. Not attributed to old flaky tests."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39292767644",
+      "commit": "71f9ba173f44efa2b4af73322e8eb102d20e2baf",
+      "result": "cancelled",
+      "reason": "Superseded by collector-only Fetch isolation to preserve complete absence of Origin/Referer, including empty values; not counted as full native pass."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39292761003",
+      "commit": "71f9ba173f44efa2b4af73322e8eb102d20e2baf",
+      "result": "cancelled",
+      "reason": "Superseded by collector-only Fetch isolation to preserve complete absence of Origin/Referer, including empty values; not counted as full native pass."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39293758124",
+      "commit": "d72f238645c26425058406605364e2ae3ae57fcf",
+      "result": "failure",
+      "controllerRegression": "Pass: ordinary main/child zero Fetch pauses, exact collector header absence, strict hint upgrade, controller and actual closed-tab lifecycle controls.",
+      "failure": "DownloadsSmoke resumed broken.bin did not complete within 20 seconds; native bytes reached full 6291456 before cleanup."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39293750237",
+      "commit": "d72f238645c26425058406605364e2ae3ae57fcf",
+      "result": "failure",
+      "controllerRegression": "Pass: ordinary main/child zero Fetch pauses, exact collector header absence, strict hint upgrade, controller and actual closed-tab lifecycle controls.",
+      "failure": "DownloadsSmoke broken.bin did not reach resumable Interrupted within 20 seconds after automatic retries."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39296036227",
+      "commit": "cff382dbeebec1b0e79d866897f26c34bac681b9",
+      "result": "success",
+      "checks": "Complete build/core/JS/native privacy/proxy/timezone/tabs/crash/controller/header/DPI/downloads and per-user installer suite. No assertions weakened. Exact original long session not replayed."
+    },
+    {
+      "workflow": "https://github.com/qenuternis2/allmail/actions/runs/39296028256",
+      "commit": "cff382dbeebec1b0e79d866897f26c34bac681b9",
+      "result": "success",
+      "checks": "Complete build/core/JS/native privacy/proxy/timezone/tabs/crash/controller/header/DPI/downloads and per-user installer suite. No assertions weakened. Exact original long session not replayed."
+    }
+  ],
+  "userClarification": "Profile closed automatically; diagnostic window was not open.",
+  "nativeHeaderApiReference": "https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webresourcerequested",
+  "userClarifications": {
+    "profileClosedAutomatically": true,
+    "diagnosticsWindowOpen": false
+  },
+  "sourceCommit": "e75e380989bd030c263f7c2d6a8923d3e7b21b4a",
+  "merged": true,
+  "mergedBranchCommit": "7bd67595173bb7ab7908cf6cf140b38fd829906c",
+  "releaseWorkflow": "https://github.com/qenuternis2/allmail/actions/runs/39301356230",
+  "release": "https://github.com/qenuternis2/allmail/releases/tag/v0.1.67",
+  "prerelease": true,
+  "releaseWorkflowConclusion": "success",
+  "assets": [
+    {
+      "name": "SecureBrowser-0.1.67-proxy-win-x64.zip",
+      "sha256": "eab0465896be05769b192433793f846e4215637b405c3f91f50b59cd15783783",
+      "bytes": 70631972
+    },
+    {
+      "name": "SecureBrowser-0.1.67-proxy-win-x64.zip.sha256",
+      "sha256": "2f5d234481ac45f59f4bd563989d7547539df64786bdbb61e3282b54d95815b7",
+      "bytes": 106
+    },
+    {
+      "name": "SecureBrowser-0.1.67-setup-win-x64.exe",
+      "sha256": "638b9fc1a27bf3f73ff05deedd248fe98dc596e1b3f88bc0b7693d7a579a8c5b",
+      "bytes": 51018249
+    },
+    {
+      "name": "SecureBrowser-0.1.67-setup-win-x64.exe.sha256",
+      "sha256": "b826c821a6d30b8f4cc8f42139867a49f7283aa82a5a183f6f47d3e161a6e8d2",
+      "bytes": 106
+    }
+  ],
+  "zipCrc": "Pass",
+  "assetAndSidecarHashes": "Pass",
+  "bundledInstallerRegression": "Pass",
+  "bundledProfileCrashRegression": "Pass",
+  "bundledControlledFailureRegression": "Pass",
+  "bundledFetchRequestLifetimeRegression": "Pass",
+  "bundledControllerLifetimeRegression": "Pass",
+  "bundledProductionTabCloseRegression": "Pass",
+  "bundledOrdinaryNativeHeadersRegression": "Pass",
+  "bundledExactCollectorHeadersRegression": "Pass",
+  "bundledProfileCrashDpi": "Pass",
+  "limitations": [
+    "100/125% DesktopScale; 150/200% SyntheticWM_DPICHANGED",
+    "win-x64 emulated on Windows 11 ARM64; no native x64 hardware verification",
+    "Narrator speech and manual Notepad/Explorer activation not verified",
+    "Captures WebView2 process failures, not host/Windows termination or arbitrary JavaScript exceptions",
+    "Original user 7h45 session not replayed; native expired Fetch ID and concrete request-lifetime cases tested",
+    "Existing intermittent download/HostCrash smoke failures remain documented in prior acceptance reports",
+    "Silent managed-data removal may wait for helper error dialog; exact first release timeout cause not confirmed. Installer behavior unchanged; fresh full installer check passed."
+  ]
+}
