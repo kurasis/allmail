@@ -43,7 +43,7 @@ internal sealed class ClientHintsRequests
         foreach (var name in new[] { "Network.loadingFailed", "Network.loadingFinished" })
             core.GetDevToolsProtocolEventReceiver(name).DevToolsProtocolEventReceived += (_,e) =>
         {
-            if (!_current()) return;
+            if (_closed) return;
             var session = e.SessionId;
             if (!_sessions.Contains(session)) return;
             using var document=JsonDocument.Parse(e.ParameterObjectAsJson);
