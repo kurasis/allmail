@@ -49,9 +49,9 @@ internal static class InternalPageHeadersSmoke
         }
         await NavigateAsync(legacy+"/header-control.html");
         using var server=new UaHintsServer();
-        async Task<Dictionary<string,string>> ReceiveAsync(string method="GET")
+        async Task<Dictionary<string,string>> ReceiveAsync(string method="GET", bool forceReferer=true)
         {
-            var options=new Dictionary<string,object>{{"method",method},{"credentials","omit"},{"referrerPolicy","unsafe-url"}};
+            var options=new Dictionary<string,object>{{"method",method},{"credentials","omit"},{"referrerPolicy",forceReferer?"unsafe-url":"no-referrer"}};
             if(method=="POST")options["body"]="fixture";
             using var response=JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new {
                 expression=$"fetch({JsonSerializer.Serialize(server.Uri+"echo")},{JsonSerializer.Serialize(options)}).then(r=>{{if(!r.ok)throw new Error(r.status);return r.json();}})",awaitPromise=true,returnByValue=true})).WaitAsync(TimeSpan.FromSeconds(10)));
@@ -63,12 +63,16 @@ internal static class InternalPageHeadersSmoke
             || !baseline.TryGetValue("Referer",out var baselineReferer)||!InternalPageHeaders.IsInternalUri(baselineReferer))
             throw new InvalidOperationException("Legacy internal header positive control was unavailable.");
         string? failure=null;
+        var paused = 0;
+        core.GetDevToolsProtocolEventReceiver("Fetch.requestPaused").DevToolsProtocolEventReceived += (_, _) => paused++;
         await ClientHintsRequests.ForCore(core,()=>true,reason=>{failure=reason;return Task.CompletedTask;},stripClientHints:false).ConfigureAsync();
         foreach(var origin in internalOrigins)
         {
             await NavigateAsync(origin+"/header-control.html");
             if(origin=="https://diagnostics.invalid")
+            {
                 await core.ExecuteScriptAsync("history.replaceState({},'', '/fingerprint.html')");
+            }
             foreach(var method in new[]{"GET","POST"})
             {
                 var received=await ReceiveAsync(method);
@@ -86,6 +90,38 @@ internal static class InternalPageHeadersSmoke
                 || !received.TryGetValue("Referer",out var referer)||referer!=site)
                 throw new InvalidOperationException("Legitimate site Origin/Referer changed.");
         }
-        Console.WriteLine("PASS: real-site internal header guard "+scope+"; legacy Origin/Referer positive control; GET/POST internal addresses cleared; legitimate site Origin/Referer retained; browser CORS responses readable.");
+        if (paused != 0) throw new InvalidOperationException("Ordinary header protection unexpectedly paused traffic in Fetch.");
+        Console.WriteLine("PASS: native ordinary header guard " + scope + "; reserved Origin/Referer removed on real GET/POST; legitimate headers and CORS retained; zero Fetch pauses.");
+
+        var collector = ClientHintsRequests.ForCore(core, () => true, null, stripClientHints: false);
+        collector.EnableCollector();
+        await collector.ConfigureAsync();
+        await NavigateAsync("https://diagnostics.invalid/header-control.html");
+        await core.ExecuteScriptAsync("history.replaceState({},'', '/fingerprint.html')");
+        foreach (var method in new[] { "GET", "POST" })
+        {
+            var received = await ReceiveAsync(method, forceReferer: false);
+            if (received.Keys.Any(k => k.Equals("Origin", StringComparison.OrdinalIgnoreCase) || k.Equals("Referer", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Collector must omit Origin/Referer headers entirely, including empty values.");
+        }
+        if (paused == 0 || failure is not null) throw new InvalidOperationException("Collector-only interception was not enabled.");
+        Console.WriteLine("PASS: collector-only Fetch header guard " + scope + "; actual GET/POST omit Origin/Referer entirely; ordinary profile mode had zero Fetch pauses.");
+
+        // ConfigureAuthentication first installs the ordinary guard; stronger policies
+        // must subsequently enable Fetch in that SAME cached instance.
+        await ClientHintsRequests.ForCore(core, () => true, null, stripClientHints: true).ConfigureAsync();
+        foreach (var origin in internalOrigins)
+        {
+            await NavigateAsync(origin + "/header-control.html");
+            if (origin == "https://diagnostics.invalid")
+                await core.ExecuteScriptAsync("history.replaceState({},'', '/fingerprint.html')");
+            var received = await ReceiveAsync();
+            if (received.Any(p => p.Key.Equals("Origin", StringComparison.OrdinalIgnoreCase) && InternalPageHeaders.IsInternalUri(p.Value)
+                || p.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase) && InternalPageHeaders.IsInternalUri(p.Value)
+                || StandardFingerprintPrivacy.IsClientHintHeader(p.Key)))
+                throw new InvalidOperationException("Upgraded Fetch/native guard leaked internal headers or generated client hints.");
+        }
+        if (paused == 0 || failure is not null) throw new InvalidOperationException("Upgrading ordinary guard did not enable protected Fetch interception: " + failure);
+        Console.WriteLine("PASS: real-site internal header guard "+scope+"; legacy Origin/Referer positive control; GET/POST internal addresses cleared; legitimate site Origin/Referer retained; browser CORS responses readable; same-instance upgrade enables Fetch and strips generated hints.");
     }
 }

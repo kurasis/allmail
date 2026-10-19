@@ -144,6 +144,7 @@ public sealed class ProfileDiagnosticsWindow : Window
             _session.Connections.Added -= OnAdded;
             _session.Connections.Cleared -= OnCleared;
             _hostTimer.Stop();
+            ClientHintsRequests.Release(_probe?.CoreWebView2);
             _probe?.Dispose();
             _probe = null;
         };

@@ -814,7 +814,7 @@ public sealed class WebView2Engine : IBrowserEngine
         // Mirror the profile before the private diagnostic URL.
         try
         {
-            await ConfigureAuthenticationAsync(core, session, request, config);
+            await ConfigureAuthenticationAsync(core, session, request, config, auxiliaryController: true);
             await BrowserPermissionRequests.InstallAsync(core, config, () => !session.IsClosing && request.IsCurrentGeneration(ctx),
                 denyAll: true, diagnostic: PrivacyDiagnostic);
             await UserAgentHintsBootstrap.ApplyAsync(core, config, () => !session.IsClosing && request.IsCurrentGeneration(ctx),
@@ -922,15 +922,16 @@ public sealed class WebView2Engine : IBrowserEngine
         _ => PermissionKindKey.Other,
     };
 
-    private async Task ConfigureAuthenticationAsync(CoreWebView2 core, WebView2Session session, BrowserStartRequest request, ProfileConfig config)
+    private async Task ConfigureAuthenticationAsync(CoreWebView2 core, WebView2Session session, BrowserStartRequest request, ProfileConfig config, bool auxiliaryController = false)
     {
         var ctx = request.Context;
-        bool Current() => !session.IsClosing && request.IsCurrentGeneration(ctx);
+        bool Current() => !session.IsClosing && request.IsCurrentGeneration(ctx)
+            && (auxiliaryController || session.FindView(core) is { } owner && session.OwnsDownloadView(owner));
         // The relay owns upstream proxy auth. Never use OS credentials or native dialogs.
         core.BasicAuthenticationRequested += (_, e) => e.Cancel = true;
         await ClientHintsRequests.ForCore(core, Current,
-            reason => StopAfterPrivacyFailureAsync(session, request, reason), stripClientHints: false,
-            failureDiagnostic: error => CaptureControlledFailure(session, ProfileFailureArea.HttpClientHints, error)).ConfigureAsync();
+            reason => Current() ? StopAfterPrivacyFailureAsync(session, request, reason) : Task.CompletedTask, stripClientHints: false,
+            failureDiagnostic: error => { if (Current()) CaptureControlledFailure(session, ProfileFailureArea.HttpClientHints, error); }).ConfigureAsync();
     }
 
     private async void HandleDownload(WebView2Session session, WebView2 view, BrowserStartRequest request, ProfileConfig config, CoreWebView2DownloadStartingEventArgs e)

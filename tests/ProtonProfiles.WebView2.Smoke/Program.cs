@@ -42,6 +42,7 @@ internal static class Program
                 SecurityAuditSmoke.Run();
                 await FingerprintInterfaceSmoke.RunAsync(window, root).WaitAsync(TimeSpan.FromSeconds(45));
                 DownloadSavePathSmoke.Run(root, runtimeVersion);
+                await InternalPageHeadersSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(60));
                 await ModernUiSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(60));
                 await ProfileCrashSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(90));
                 await FetchRequestSmoke.RunAsync(window, root).WaitAsync(TimeSpan.FromSeconds(90));
@@ -49,7 +50,6 @@ internal static class Program
                 WindowsCredentialSmoke.Run(root);
                 await HostCrashSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(60));
                 await HostCrashSmoke.RunAsync(root, runtimeVersion, delayExit: true).WaitAsync(TimeSpan.FromSeconds(90));
-                await DownloadsSmoke.RunAsync(window, root).WaitAsync(TimeSpan.FromSeconds(120));
                 await MathImplementationSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(45));
                 await BootstrapNavigationSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(45));
                 await ProfileTabsSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(150));
@@ -91,7 +91,6 @@ internal static class Program
                 await RunAsync(window, root, "strict-fingerprint", BrowserArguments.Build(null, graphics: GraphicsPolicy.StrictFingerprintExperimental), enforce: true, blockCanvas: true, blockAudio: true, allowRtc: true, normalizeDpr: true, blockSpeech: true, blockUaHints: true, blockFontAccess: true, normalizeCpu: true, blockDevices: true, blockPressure: true, blockExtras: true)
                     .WaitAsync(TimeSpan.FromSeconds(90));
                 await PrivacyExceptionsSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(90));
-                await InternalPageHeadersSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(60));
                 await GeoIpTimeZoneSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(70));
                 await GeoIpTimeZoneSmoke.RunAsync(window,root, legacy: true).WaitAsync(TimeSpan.FromSeconds(70));
                 await TimeZoneSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(90));
@@ -103,6 +102,9 @@ internal static class Program
                 // Display changes and large DPI previews must not precede the
                 // reference directory benchmark. Keep its initial desktop intact.
                 await DpiSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(90));
+                // Keep download diagnostics last so a native retry timeout still leaves
+                // evidence for every privacy and DPI regression. It remains a release gate.
+                await DownloadsSmoke.RunAsync(window, root).WaitAsync(TimeSpan.FromSeconds(120));
                 exitCode = 0;
             }
             catch (Exception e) { Console.Error.WriteLine(e); }
