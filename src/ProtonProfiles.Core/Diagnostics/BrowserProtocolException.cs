@@ -7,6 +7,7 @@ public sealed record BrowserProtocolFailure(BrowserProtocolOperation Operation, 
     bool HasNetworkId, bool ChildSession, bool BlockRequestSucceeded)
 {
     public int? BlockRequestHResult { get; init; }
+    public bool CollectorView { get; init; }
     public string? BlockRequestHResultHex => BlockRequestHResult is { } code ? $"0x{code:X8}" : null;
 }
 
