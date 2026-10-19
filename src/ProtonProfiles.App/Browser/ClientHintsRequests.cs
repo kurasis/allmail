@@ -6,7 +6,7 @@ using ProtonProfiles.Core.Diagnostics;
 
 namespace ProtonProfiles.App.Browser;
 
-/// <summary>Strip generated client hints at native Fetch interception before transport.</summary>
+/// <summary>Native internal-origin filtering; optional Fetch interception for generated client hints.</summary>
 internal sealed class ClientHintsRequests
 {
     private readonly CoreWebView2 _core;
@@ -14,17 +14,20 @@ internal sealed class ClientHintsRequests
     private readonly Func<string,Task>? _onFailure;
     private Action<Exception>? _failureDiagnostic;
     private readonly HashSet<string> _sessions = [];
+    private readonly HashSet<string> _fetchSessions = [];
     private readonly FetchRequestTracker _requests = new();
     private static readonly ConditionalWeakTable<CoreWebView2,ClientHintsRequests> Instances = new();
     private bool _stripClientHints;
     private bool _collectorConfigured;
     private bool _closed;
+    private bool _nativeHeadersConfigured;
     public void EnableCollector() => _collectorConfigured=true;
     internal static void Release(CoreWebView2? core)
     {
         if (core is null || !Instances.TryGetValue(core, out var instance)) return;
         instance._closed = true;
         instance._sessions.Clear();
+        instance._fetchSessions.Clear();
     }
     public static ClientHintsRequests ForCore(CoreWebView2 core,Func<bool> current,Func<string,Task>? onFailure,bool stripClientHints=true,
         Action<Exception>? failureDiagnostic=null)
@@ -45,7 +48,7 @@ internal sealed class ClientHintsRequests
         {
             if (_closed) return;
             var session = e.SessionId;
-            if (!_sessions.Contains(session)) return;
+            if (!_fetchSessions.Contains(session)) return;
             using var document=JsonDocument.Parse(e.ParameterObjectAsJson);
             var id=document.RootElement.GetProperty("requestId").GetString();
             if (id is not null) _requests.NetworkTerminated(session, id);
@@ -54,7 +57,16 @@ internal sealed class ClientHintsRequests
     public async Task ConfigureAsync(string? session=null)
     {
         ObjectDisposedException.ThrowIf(_closed, this);
-        if (_sessions.Contains(session ?? "")) return;
+        if (!_nativeHeadersConfigured)
+        {
+            _core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+            _core.WebResourceRequested += NativeHeadersRequested;
+            _nativeHeadersConfigured = true;
+            _sessions.Add("");
+        }
+        // Ordinary profiles only need to remove reserved internal Origin/Referer.
+        // Do not pause every website request in CDP when no generated hints need changing.
+        if (!_stripClientHints || !_fetchSessions.Add(session ?? "")) return;
         _sessions.Add(session ?? "");
         await CallAsync(session,"Network.enable","{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0,\"maxPostDataSize\":0}");
         await CallAsync(session,"Fetch.enable","{\"patterns\":[{\"urlPattern\":\"*\",\"requestStage\":\"Request\"}]}");
@@ -62,7 +74,43 @@ internal sealed class ClientHintsRequests
     public void Forget(string session)
     {
         _sessions.Remove(session);
+        _fetchSessions.Remove(session);
         _requests.Forget(session);
+    }
+    private readonly record struct HeaderPolicy(bool RemoveOrigin, bool ClearReferer, bool RemoveReferer);
+    private HeaderPolicy Policy(string? origin, string? referer, string? method, string? url)
+    {
+        var collectorSource = _collectorConfigured && FingerprintProbePage.IsPageUri(_core.Source);
+        var diagnostic = method == "GET" && collectorSource && origin == $"https://{FingerprintProbePage.Host}";
+        var requiresOrigin = Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && uri is { Scheme: "https", IsDefaultPort: true } && uri.Host is "api.ipify.org" or "api6.ipify.org";
+        var internalOrigin = InternalPageHeaders.IsInternalUri(origin) && !(diagnostic && requiresOrigin);
+        return new(internalOrigin, InternalPageHeaders.IsInternalUri(referer) || internalOrigin && !collectorSource, diagnostic);
+    }
+    private async void NativeHeadersRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        try
+        {
+            if (!_current())
+            {
+                e.Response = _core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "");
+                return;
+            }
+            var request = e.Request;
+            var headers = request.Headers;
+            var policy = Policy(headers.Contains("Origin") ? headers.GetHeader("Origin") : null,
+                headers.Contains("Referer") ? headers.GetHeader("Referer") : null, request.Method, request.Uri);
+            if (policy.RemoveOrigin) headers.RemoveHeader("Origin");
+            if (policy.ClearReferer) headers.SetHeader("Referer", "");
+            else if (policy.RemoveReferer) headers.RemoveHeader("Referer");
+        }
+        catch (Exception error)
+        {
+            // Choose a blocking response before any await; never release a request
+            // with reserved headers after a failed native transformation.
+            try { e.Response = _core.Environment.CreateWebResourceResponse(null, 403, "Blocked", ""); } catch { }
+            await HandleFailureAsync("", null, null, error, BrowserProtocolOperation.FilterRequestHeaders, false);
+        }
     }
     private Task<string> CallAsync(string? session,string method,string arguments) => string.IsNullOrEmpty(session)
         ? _core.CallDevToolsProtocolMethodAsync(method,arguments)
@@ -72,7 +120,7 @@ internal sealed class ClientHintsRequests
         // Do not retain COM event args across awaits: a controller/target can disappear during navigation.
         if (!_current()) return;
         var session = e.SessionId;
-        if (!_sessions.Contains(session)) return;
+        if (!_fetchSessions.Contains(session)) return;
         string json;
         try { json = e.ParameterObjectAsJson; }
         catch (Exception error)
@@ -85,7 +133,7 @@ internal sealed class ClientHintsRequests
 
     internal async Task HandlePausedAsync(string session, string json)
     {
-        if (!_sessions.Contains(session) || !_current()) return;
+        if (!_fetchSessions.Contains(session) || !_current()) return;
         string? requestId=null,networkId=null;
         var registered = false;
         var headersChanged = false;
@@ -100,23 +148,20 @@ internal sealed class ClientHintsRequests
             if (root.TryGetProperty("networkId",out var network)) networkId=network.GetString();
             var request=root.GetProperty("request");
             var original=request.GetProperty("headers").EnumerateObject().ToArray();
-            var collectorSource=_collectorConfigured && FingerprintProbePage.IsPageUri(_core.Source);
-            var diagnostic=request.GetProperty("method").GetString()=="GET" && collectorSource
-                && original.Any(p=>p.Name.Equals("Origin",StringComparison.OrdinalIgnoreCase)&&p.Value.GetString()==$"https://{FingerprintProbePage.Host}");
-            var requiresOrigin=Uri.TryCreate(request.GetProperty("url").GetString(),UriKind.Absolute,out var uri)
-                && uri is {Scheme:"https",IsDefaultPort:true} && uri.Host is "api.ipify.org" or "api6.ipify.org";
-            var internalOrigin=original.Any(p=>p.Name.Equals("Origin",StringComparison.OrdinalIgnoreCase)
-                && InternalPageHeaders.IsInternalUri(p.Value.GetString())) && !(diagnostic && requiresOrigin);
-            var internalReferer=original.Any(p=>p.Name.Equals("Referer",StringComparison.OrdinalIgnoreCase)
-                && InternalPageHeaders.IsInternalUri(p.Value.GetString()));
+            string? Header(string name)
+            {
+                foreach (var header in original)
+                    if (header.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return header.Value.GetString();
+                return null;
+            }
+            var policy = Policy(Header("Origin"), Header("Referer"), request.GetProperty("method").GetString(), request.GetProperty("url").GetString());
             // A missing Referer in an overridden header list can be regenerated by
             // Chromium from request referrer state. Explicitly clear that state only
             // for reserved internal addresses; ordinary site referrers stay intact.
-            var clearReferer=internalReferer || internalOrigin && !collectorSource;
+            var clearReferer=policy.ClearReferer;
             bool Remove(JsonProperty header) => _stripClientHints && StandardFingerprintPrivacy.IsClientHintHeader(header.Name)
-                || internalOrigin && header.Name.Equals("Origin",StringComparison.OrdinalIgnoreCase)
-                || diagnostic && (header.Name.Equals("Referer",StringComparison.OrdinalIgnoreCase)
-                    || !requiresOrigin && header.Name.Equals("Origin",StringComparison.OrdinalIgnoreCase));
+                || policy.RemoveOrigin && header.Name.Equals("Origin",StringComparison.OrdinalIgnoreCase)
+                || policy.RemoveReferer && header.Name.Equals("Referer",StringComparison.OrdinalIgnoreCase);
             // Do not log URLs, header values, cookies or authorization data.
             var headers=original.Where(p=>!Remove(p) && !(clearReferer && p.Name.Equals("Referer",StringComparison.OrdinalIgnoreCase)))
                 .Select(p=>new {name=p.Name,value=p.Value.GetString()}).ToList();

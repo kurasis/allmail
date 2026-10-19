@@ -1,6 +1,6 @@
 namespace ProtonProfiles.Core.Diagnostics;
 
-public enum BrowserProtocolOperation { ReadPausedRequest, ContinueRequest }
+public enum BrowserProtocolOperation { ReadPausedRequest, ContinueRequest, FilterRequestHeaders }
 
 /// <summary>Allowlisted protocol facts only: never identifiers, URLs, headers or native error messages.</summary>
 public sealed record BrowserProtocolFailure(BrowserProtocolOperation Operation, bool HeadersChanged,

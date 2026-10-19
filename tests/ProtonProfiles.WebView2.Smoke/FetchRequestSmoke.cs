@@ -26,7 +26,7 @@ internal static class FetchRequestSmoke
             await primary.EnsureCoreWebView2Async(environment);
             var core = primary.CoreWebView2;
             var interceptor = ClientHintsRequests.ForCore(core, () => processing,
-                reason => { failures.Add(reason); return Task.CompletedTask; }, stripClientHints: false, failureDiagnostic: diagnostics.Add);
+                reason => { failures.Add(reason); return Task.CompletedTask; }, stripClientHints: true, failureDiagnostic: diagnostics.Add);
             await interceptor.ConfigureAsync();
             string? payload = null;
             var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -78,7 +78,7 @@ internal static class FetchRequestSmoke
                 var view = new WebView2(); views.Add(view); grid.Children.Add(view);
                 await view.EnsureCoreWebView2Async(environment);
                 await ClientHintsRequests.ForCore(view.CoreWebView2, () => true,
-                    reason => { failures.Add(reason); return Task.CompletedTask; }, stripClientHints: false).ConfigureAsync();
+                    reason => { failures.Add(reason); return Task.CompletedTask; }, stripClientHints: true).ConfigureAsync();
                 await Navigate(view.CoreWebView2, server.Uri + "echo?tab=" + i);
             }
             await Task.WhenAll(views.Select(view => Evaluate(view.CoreWebView2, """

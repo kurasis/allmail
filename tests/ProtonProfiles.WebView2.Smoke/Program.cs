@@ -42,6 +42,7 @@ internal static class Program
                 SecurityAuditSmoke.Run();
                 await FingerprintInterfaceSmoke.RunAsync(window, root).WaitAsync(TimeSpan.FromSeconds(45));
                 DownloadSavePathSmoke.Run(root, runtimeVersion);
+                await InternalPageHeadersSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(60));
                 await ModernUiSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(60));
                 await ProfileCrashSmoke.RunAsync(root, runtimeVersion).WaitAsync(TimeSpan.FromSeconds(90));
                 await FetchRequestSmoke.RunAsync(window, root).WaitAsync(TimeSpan.FromSeconds(90));
@@ -91,7 +92,6 @@ internal static class Program
                 await RunAsync(window, root, "strict-fingerprint", BrowserArguments.Build(null, graphics: GraphicsPolicy.StrictFingerprintExperimental), enforce: true, blockCanvas: true, blockAudio: true, allowRtc: true, normalizeDpr: true, blockSpeech: true, blockUaHints: true, blockFontAccess: true, normalizeCpu: true, blockDevices: true, blockPressure: true, blockExtras: true)
                     .WaitAsync(TimeSpan.FromSeconds(90));
                 await PrivacyExceptionsSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(90));
-                await InternalPageHeadersSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(60));
                 await GeoIpTimeZoneSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(70));
                 await GeoIpTimeZoneSmoke.RunAsync(window,root, legacy: true).WaitAsync(TimeSpan.FromSeconds(70));
                 await TimeZoneSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(90));

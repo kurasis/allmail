@@ -63,6 +63,8 @@ internal static class InternalPageHeadersSmoke
             || !baseline.TryGetValue("Referer",out var baselineReferer)||!InternalPageHeaders.IsInternalUri(baselineReferer))
             throw new InvalidOperationException("Legacy internal header positive control was unavailable.");
         string? failure=null;
+        var paused = 0;
+        core.GetDevToolsProtocolEventReceiver("Fetch.requestPaused").DevToolsProtocolEventReceived += (_, _) => paused++;
         await ClientHintsRequests.ForCore(core,()=>true,reason=>{failure=reason;return Task.CompletedTask;},stripClientHints:false).ConfigureAsync();
         foreach(var origin in internalOrigins)
         {
@@ -86,6 +88,22 @@ internal static class InternalPageHeadersSmoke
                 || !received.TryGetValue("Referer",out var referer)||referer!=site)
                 throw new InvalidOperationException("Legitimate site Origin/Referer changed.");
         }
-        Console.WriteLine("PASS: real-site internal header guard "+scope+"; legacy Origin/Referer positive control; GET/POST internal addresses cleared; legitimate site Origin/Referer retained; browser CORS responses readable.");
+        if (paused != 0) throw new InvalidOperationException("Ordinary header protection unexpectedly paused traffic in Fetch.");
+        Console.WriteLine("PASS: native ordinary header guard " + scope + "; reserved Origin/Referer removed on real GET/POST; legitimate headers and CORS retained; zero Fetch pauses.");
+
+        // ConfigureAuthentication first installs the ordinary guard; stronger policies
+        // must subsequently enable Fetch in that SAME cached instance.
+        await ClientHintsRequests.ForCore(core, () => true, null, stripClientHints: true).ConfigureAsync();
+        foreach (var origin in internalOrigins)
+        {
+            await NavigateAsync(origin + "/header-control.html");
+            var received = await ReceiveAsync();
+            if (received.Any(p => p.Key.Equals("Origin", StringComparison.OrdinalIgnoreCase) && InternalPageHeaders.IsInternalUri(p.Value)
+                || p.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase) && InternalPageHeaders.IsInternalUri(p.Value)
+                || StandardFingerprintPrivacy.IsClientHintHeader(p.Key)))
+                throw new InvalidOperationException("Upgraded Fetch/native guard leaked internal headers or generated client hints.");
+        }
+        if (paused == 0 || failure is not null) throw new InvalidOperationException("Upgrading ordinary guard did not enable protected Fetch interception: " + failure);
+        Console.WriteLine("PASS: real-site internal header guard "+scope+"; legacy Origin/Referer positive control; GET/POST internal addresses cleared; legitimate site Origin/Referer retained; browser CORS responses readable; same-instance upgrade enables Fetch and strips generated hints.");
     }
 }
