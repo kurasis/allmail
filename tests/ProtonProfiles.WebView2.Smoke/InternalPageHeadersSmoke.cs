@@ -70,7 +70,10 @@ internal static class InternalPageHeadersSmoke
         {
             await NavigateAsync(origin+"/header-control.html");
             if(origin=="https://diagnostics.invalid")
+            {
+                ClientHintsRequests.ForCore(core, () => true, null, stripClientHints: false).EnableCollector();
                 await core.ExecuteScriptAsync("history.replaceState({},'', '/fingerprint.html')");
+            }
             foreach(var method in new[]{"GET","POST"})
             {
                 var received=await ReceiveAsync(method);
@@ -97,6 +100,8 @@ internal static class InternalPageHeadersSmoke
         foreach (var origin in internalOrigins)
         {
             await NavigateAsync(origin + "/header-control.html");
+            if (origin == "https://diagnostics.invalid")
+                await core.ExecuteScriptAsync("history.replaceState({},'', '/fingerprint.html')");
             var received = await ReceiveAsync();
             if (received.Any(p => p.Key.Equals("Origin", StringComparison.OrdinalIgnoreCase) && InternalPageHeaders.IsInternalUri(p.Value)
                 || p.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase) && InternalPageHeaders.IsInternalUri(p.Value)

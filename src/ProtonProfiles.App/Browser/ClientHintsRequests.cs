@@ -77,7 +77,7 @@ internal sealed class ClientHintsRequests
         _fetchSessions.Remove(session);
         _requests.Forget(session);
     }
-    private readonly record struct HeaderPolicy(bool RemoveOrigin, bool ClearReferer, bool RemoveReferer);
+    private readonly record struct HeaderPolicy(bool RemoveOrigin, bool ClearReferer);
     private HeaderPolicy Policy(string? origin, string? referer, string? method, string? url)
     {
         var collectorSource = _collectorConfigured && FingerprintProbePage.IsPageUri(_core.Source);
@@ -85,7 +85,10 @@ internal sealed class ClientHintsRequests
         var requiresOrigin = Uri.TryCreate(url, UriKind.Absolute, out var uri)
             && uri is { Scheme: "https", IsDefaultPort: true } && uri.Host is "api.ipify.org" or "api6.ipify.org";
         var internalOrigin = InternalPageHeaders.IsInternalUri(origin) && !(diagnostic && requiresOrigin);
-        return new(internalOrigin, InternalPageHeaders.IsInternalUri(referer) || internalOrigin && !collectorSource, diagnostic);
+        // Referer may be generated AFTER WebResourceRequested. Removing an absent
+        // collection entry is insufficient; explicitly override it for owned collector
+        // traffic as well as requests carrying a reserved Origin/Referer.
+        return new(internalOrigin, InternalPageHeaders.IsInternalUri(referer) || internalOrigin || collectorSource);
     }
     private async void NativeHeadersRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
@@ -102,7 +105,6 @@ internal sealed class ClientHintsRequests
                 headers.Contains("Referer") ? headers.GetHeader("Referer") : null, request.Method, request.Uri);
             if (policy.RemoveOrigin) headers.RemoveHeader("Origin");
             if (policy.ClearReferer) headers.SetHeader("Referer", "");
-            else if (policy.RemoveReferer) headers.RemoveHeader("Referer");
         }
         catch (Exception error)
         {
@@ -160,8 +162,7 @@ internal sealed class ClientHintsRequests
             // for reserved internal addresses; ordinary site referrers stay intact.
             var clearReferer=policy.ClearReferer;
             bool Remove(JsonProperty header) => _stripClientHints && StandardFingerprintPrivacy.IsClientHintHeader(header.Name)
-                || policy.RemoveOrigin && header.Name.Equals("Origin",StringComparison.OrdinalIgnoreCase)
-                || policy.RemoveReferer && header.Name.Equals("Referer",StringComparison.OrdinalIgnoreCase);
+                || policy.RemoveOrigin && header.Name.Equals("Origin",StringComparison.OrdinalIgnoreCase);
             // Do not log URLs, header values, cookies or authorization data.
             var headers=original.Where(p=>!Remove(p) && !(clearReferer && p.Name.Equals("Referer",StringComparison.OrdinalIgnoreCase)))
                 .Select(p=>new {name=p.Name,value=p.Value.GetString()}).ToList();
