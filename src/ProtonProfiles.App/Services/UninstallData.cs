@@ -7,7 +7,7 @@ namespace ProtonProfiles.App.Services;
 
 internal static class UninstallData
 {
-    public static async Task<int> RemoveAsync()
+    public static async Task<int> RemoveAsync(bool quiet = false)
     {
         try
         {
@@ -19,8 +19,9 @@ internal static class UninstallData
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Удаление данных не завершено. Оставшиеся данные сохранены.\n\n" + ex.Message,
-                "SecureBrowser — удаление данных", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (!quiet)
+                MessageBox.Show("Удаление данных не завершено. Оставшиеся данные сохранены.\n\n" + ex.Message,
+                    "SecureBrowser — удаление данных", MessageBoxButton.OK, MessageBoxImage.Error);
             return 5;
         }
     }

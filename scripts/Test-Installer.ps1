@@ -17,22 +17,112 @@ $runtimeRoots=@(
 $runtimeFiles=@($runtimeRoots | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter msedgewebview2.exe -Recurse -File })
 if (!$runtimeFiles.Count) { throw 'Shared WebView2 Runtime prerequisite is missing from installer test runner.' }
 $runtimeHashes=@($runtimeFiles | ForEach-Object { [pscustomobject]@{Path=$_.FullName;Hash=(Get-FileHash $_.FullName -Algorithm SHA256).Hash} })
+# Only windows owned by this test are inspected; no desktop screenshot or command lines.
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class InstallerTestWindows {
+  public sealed record WindowInfo(long Handle, uint ProcessId, string ClassName, string Title);
+  private delegate bool Callback(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(Callback cb, IntPtr l);
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder text, int count);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder text, int count);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+  public static WindowInfo[] ForProcess(uint processId) {
+    var result = new List<WindowInfo>();
+    EnumWindows((h,l) => {
+      GetWindowThreadProcessId(h, out var pid);
+      if (pid == processId) {
+        var title = new StringBuilder(512); var cls = new StringBuilder(128);
+        GetWindowText(h,title,title.Capacity); GetClassName(h,cls,cls.Capacity);
+        result.Add(new WindowInfo(h.ToInt64(),pid,cls.ToString(),title.ToString()));
+      }
+      return true;
+    }, IntPtr.Zero);
+    return result.ToArray();
+  }
+}
+'@
 $script:operation = 0
-function Run([string]$File,[string[]]$Arguments) {
+function Save-OwnedProcessEvidence([string]$Path) {
+  $processes = @(Get-CimInstance Win32_Process)
+  $owned = [Collections.Generic.HashSet[uint32]]::new()
+  foreach ($item in $processes) {
+    if ($item.ExecutablePath -and ($item.ExecutablePath -eq $installerPath -or
+        $item.ExecutablePath.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) {
+      [void]$owned.Add([uint32]$item.ProcessId)
+    }
+  }
+  do {
+    $added = $false
+    foreach ($item in $processes) {
+      if ($owned.Contains([uint32]$item.ParentProcessId) -and $owned.Add([uint32]$item.ProcessId)) { $added = $true }
+    }
+  } while ($added)
+  @($processes | Where-Object { $owned.Contains([uint32]$_.ProcessId) } | ForEach-Object {
+    [pscustomobject]@{ ProcessId=$_.ProcessId; ParentProcessId=$_.ParentProcessId; Name=$_.Name;
+      Windows=@([InstallerTestWindows]::ForProcess($_.ProcessId)) }
+  }) | ConvertTo-Json -Depth 5 | Set-Content $Path
+}
+function Run([string]$File,[string[]]$Arguments,[switch]$ExpectRefusal) {
   $script:operation++
   $logs = Join-Path $PWD 'artifacts/test-results'
   New-Item -ItemType Directory -Force $logs | Out-Null
   $log = Join-Path $logs ("installer-operation-$script:operation.log")
   Write-Output "Installer operation $script:operation starting: $([IO.Path]::GetFileName($File))"
-  # Inno's uninstaller launches a temporary child and its first process may
-  # exit before removal finishes. -Wait observes the whole tree; WaitForExit
-  # on that first Process does not. The CI step provides the outer timeout.
-  $p=Start-Process $File -ArgumentList ($Arguments + ('/LOG="' + $log + '"')) -Wait -PassThru
+  # -Wait observes Inno's temporary child as well as the launcher. Bound the whole
+  # tree wait in a job, retaining owned process/window evidence before CI timeout.
+  $job = Start-Job -ScriptBlock {
+    param($file,$arguments,$log)
+    $ErrorActionPreference = 'Stop'
+    $p = Start-Process $file -ArgumentList ($arguments + ('/LOG="' + $log + '"')) -Wait -PassThru
+    try { $p.ExitCode } finally { $p.Dispose() }
+  } -ArgumentList $File,$Arguments,$log
   try {
-    if ($p.ExitCode -ne 0) { throw "Installer operation failed: $($p.ExitCode); see $log." }
-    Write-Output "Installer operation $script:operation completed."
-  } finally { $p.Dispose() }
+    if (!(Wait-Job $job -Timeout 90)) {
+      Save-OwnedProcessEvidence (Join-Path $logs "installer-operation-$script:operation-timeout.json")
+      throw "Installer operation $script:operation exceeded 90 seconds; see owned process/window evidence."
+    }
+    $code = Receive-Job $job -ErrorAction Stop
+    if ($job.State -ne 'Completed' -or $null -eq $code -or
+        (!$ExpectRefusal -and $code -ne 0) -or ($ExpectRefusal -and $code -eq 0)) {
+      throw "Installer operation failed: $code; see $log."
+    }
+    Write-Output "Installer operation $script:operation completed (exit $code)."
+  } finally { Stop-Job $job; Remove-Job $job -Force }
 }
+function Check-HelperRefusal([string]$Executable,[bool]$Quiet) {
+  $arguments = @('--remove-managed-data','--confirmed')
+  if ($Quiet) { $arguments += '--quiet' }
+  $p = Start-Process $Executable -ArgumentList $arguments -PassThru
+  $sawDialog = $false
+  try {
+    $deadline = (Get-Date).AddSeconds(45)
+    while (!$p.HasExited -and (Get-Date) -lt $deadline) {
+      foreach ($window in [InstallerTestWindows]::ForProcess($p.Id)) {
+        if ($window.ClassName -eq '#32770') {
+          $sawDialog = $true
+          if (!$Quiet -and $window.Title -eq 'SecureBrowser — удаление данных') {
+            [void][InstallerTestWindows]::PostMessage([IntPtr]$window.Handle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)
+          }
+        }
+      }
+      Start-Sleep -Milliseconds 50
+      $p.Refresh()
+    }
+    if (!$p.HasExited -or $p.ExitCode -ne 5 -or $sawDialog -eq $Quiet) {
+      throw "Helper refusal mismatch: quiet=$Quiet; dialog=$sawDialog; exited=$($p.HasExited)."
+    }
+    Write-Output "PASS: helper refusal quiet=$Quiet; exit=5; dialog=$sawDialog."
+  } finally {
+    if (!$p.HasExited) { $p.Kill() } # Exact test-owned helper PID only.
+    $p.Dispose()
+  }
+}
+
 try {
   New-Item -ItemType Directory $root -Force | Out-Null
   $externalDownload=Join-Path $root 'external-download.txt'
@@ -65,13 +155,25 @@ try {
   if ([IO.File]::ReadAllText($marker) -ne 'preserved' -or (Get-FileHash $database -Algorithm SHA256).Hash -ne $databaseHash -or (Test-Path (Join-Path $install 'SecureBrowser.exe'))) { throw 'Default uninstall did not preserve metadata/remove binaries.' }
   Run $installerPath $installArgs
   if ((Get-FileHash $database -Algorithm SHA256).Hash -ne $databaseHash) { throw 'Reinstallation changed existing production metadata.' }
+  # Match the application's shared lease: destructive operations must refuse
+  # before touching marker/SQLite/credentials, and quiet refusals must not hang.
+  $leasePath = Join-Path (Split-Path $data) '.ProtonProfiles.use.lock'
+  $lease = [IO.FileStream]::new($leasePath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  try {
+    Check-HelperRefusal (Join-Path $install 'SecureBrowser.exe') $true
+    Check-HelperRefusal (Join-Path $install 'SecureBrowser.exe') $false
+    Run (Join-Path $install 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/REMOVEUSERDATA') -ExpectRefusal
+    if ([IO.File]::ReadAllText($marker) -ne 'preserved' -or (Get-FileHash $database -Algorithm SHA256).Hash -ne $databaseHash -or
+        !(Test-Path (Join-Path $install 'SecureBrowser.exe'))) { throw 'Refused removal changed data or application.' }
+    Write-Output 'PASS: silent uninstaller refuses active lease without a dialog; application and metadata remain intact.'
+  } finally { $lease.Dispose() }
   Run (Join-Path $install 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/REMOVEUSERDATA')
   if ((Test-Path $data) -or (Test-Path (Join-Path $install 'SecureBrowser.exe'))) { throw 'Explicit data removal did not finish.' }
   if ([IO.File]::ReadAllText($externalDownload) -ne 'external attachment preserved') { throw 'Uninstall changed an external download.' }
   foreach ($runtimeFile in $runtimeHashes) {
     if (!(Test-Path $runtimeFile.Path) -or (Get-FileHash $runtimeFile.Path -Algorithm SHA256).Hash -ne $runtimeFile.Hash) { throw 'Uninstall changed shared WebView2 Runtime.' }
   }
-  Write-Output 'PASS: per-user installer; complete versioned payload; real production GUI starts/closes; install/uninstall/reinstall preserves actual metadata hash; default uninstall preserves data; explicit removal deletes managed data; external attachment and shared Runtime preserved.'
+  Write-Output 'PASS: per-user installer; complete versioned payload; real production GUI starts/closes; install/uninstall/reinstall preserves actual metadata hash; default uninstall preserves data; quiet helper/installer refuse active lease without waiting for UI; interactive helper displays refusal; explicit removal after lease release deletes managed data; external attachment and shared Runtime preserved.'
 } finally {
   # Only test-created paths; a failed cleanup deliberately leaves evidence for inspection.
   if (Test-Path $root) { Remove-Item $root -Recurse -Force }

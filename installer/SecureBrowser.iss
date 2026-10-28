@@ -55,7 +55,7 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
-var RemoveData: Boolean; Choice, ExitCode: Integer;
+var RemoveData: Boolean; Choice, ExitCode: Integer; HelperArgs: String;
 begin
   Result := False;
   RemoveData := RemoveDataRequested;
@@ -67,11 +67,15 @@ begin
     RemoveData := Choice = IDYES;
   end;
   if RemoveData then begin
-    if not Exec(ExpandConstant('{app}\SecureBrowser.exe'), '--remove-managed-data --confirmed', ExpandConstant('{app}'),
+    HelperArgs := '--remove-managed-data --confirmed';
+    if UninstallSilent then HelperArgs := HelperArgs + ' --quiet';
+    if not Exec(ExpandConstant('{app}\SecureBrowser.exe'), HelperArgs, ExpandConstant('{app}'),
       SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
-      MsgBox('Не удалось запустить удаление данных. Программа и оставшиеся данные сохранены.', mbError, MB_OK);
+      if not UninstallSilent then
+        MsgBox('Не удалось запустить удаление данных. Программа и оставшиеся данные сохранены.', mbError, MB_OK);
       Exit;
     end;
+    Log(Format('Managed data removal helper exit code: %d', [ExitCode]));
     if ExitCode <> 0 then Exit;
   end;
   Result := True;
