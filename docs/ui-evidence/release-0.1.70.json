@@ -49,5 +49,72 @@
       "directoryP95Ms": 140.32
     }
   ],
-  "publishedReleaseVerified": false
+  "publishedReleaseVerified": true,
+  "sourceCommit": "cb6784ceccf4cf0a3cd8ec2d5882cac80f3b0c57",
+  "releaseWorkflow": "https://github.com/qenuternis2/allmail/actions/runs/40757275148",
+  "mainCheck": {
+    "run": "https://github.com/qenuternis2/allmail/actions/runs/40757244476",
+    "conclusion": "failure",
+    "buildAndCoreJs": "success",
+    "installer": "success",
+    "nativeFailure": "ProfileTabsSmoke reopening profile: UserAgentHintsBootstrap.VerifyAsync line 67; 10-second local bootstrap navigation timeout",
+    "underlyingCauseConfirmed": false,
+    "codeInFailurePathChanged": false,
+    "rerun": false,
+    "directoryP95Ms": 135.57,
+    "nativeScenario": "Injected persistent camera=prompt / Browser.resetPermissions fallback at ProfileTabsSmoke.cs:124"
+  },
+  "releaseConclusion": "success",
+  "releaseCheck": {
+    "run": "https://github.com/qenuternis2/allmail/actions/runs/40757275148",
+    "conclusion": "success",
+    "directoryP95Ms": 134.64,
+    "rerun": false
+  },
+  "publishedRelease": {
+    "tag": "v0.1.70",
+    "url": "https://github.com/qenuternis2/allmail/releases/tag/v0.1.70",
+    "assets": [
+      {
+        "name": "SecureBrowser-0.1.70-proxy-win-x64.zip",
+        "size": 70641016,
+        "sha256": "8fc8b48c3ad2c790b353ea8ff250f3ebbce9dca4eb083b6316989bf44e399587",
+        "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.70/SecureBrowser-0.1.70-proxy-win-x64.zip"
+      },
+      {
+        "name": "SecureBrowser-0.1.70-proxy-win-x64.zip.sha256",
+        "size": 106,
+        "sha256": "207193c470b9694dbf7120a7bbf2162f9f41714da5fa0d7629422c5c432126ea",
+        "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.70/SecureBrowser-0.1.70-proxy-win-x64.zip.sha256"
+      },
+      {
+        "name": "SecureBrowser-0.1.70-setup-win-x64.exe",
+        "size": 51029356,
+        "sha256": "58dd8c07c373194660fa2bfb7a8913bb04fe4d22b1d6c46b6b4a5416a50a0ad2",
+        "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.70/SecureBrowser-0.1.70-setup-win-x64.exe"
+      },
+      {
+        "name": "SecureBrowser-0.1.70-setup-win-x64.exe.sha256",
+        "size": 106,
+        "sha256": "ed074e15da5578017626e7e2fff266e90a3623a4c002a9a63c2a813ce254edcf",
+        "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.70/SecureBrowser-0.1.70-setup-win-x64.exe.sha256"
+      }
+    ],
+    "downloadMethod": "Authenticated official GitHub release assets API (private repository)"
+  },
+  "assetVerification": {
+    "exactFourAssets": true,
+    "githubDigestsAndSidecars": "pass",
+    "zipCrc": "pass",
+    "embeddedNativeAndInstallerLogs": "pass",
+    "executedDownloadedBinaries": false,
+    "signature": "NotSigned; no signing certificate provided"
+  },
+  "limitations": [
+    "Earlier 0.1.69 installer timeout underlying cause unconfirmed; blocking-dialog failure path fixed and directly tested.",
+    "One separate main native startup verification timeout remains unexplained; retained without blind rerun.",
+    "Windows 11 ARM64 with win-x64 emulation; 150/200 DPI coverage uses synthetic WM_DPICHANGED.",
+    "Partial file deletion remains possible if cleanup begins and later files are inaccessible.",
+    "Release is unsigned without a supplied signing certificate."
+  ]
 }

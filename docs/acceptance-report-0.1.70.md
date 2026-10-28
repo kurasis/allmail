@@ -38,7 +38,7 @@ DPI 100/125 DesktopScale, 150/200 synthetic WM_DPICHANGED — прошли CI.
 
 После изменений локально прошли 718 core / 117 JS, Release и ExperimentalProxy
 собраны без предупреждений/ошибок; smoke-проект также собран.
-Публикация и SHA-256/CRC релизных файлов пока не подтверждены.
+Публикация и SHA-256/CRC подтверждены ниже.
 
 ## Windows 11: проверки исходного кода
 
@@ -57,3 +57,43 @@ uninstaller exit 0, управляемые данные удалены, внеш
 - https://github.com/qenuternis2/allmail/actions/runs/40754726822: directory p95 140.32 ms при прежнем лимите 200 ms.
 
 Машиночитаемый протокол: [release-0.1.70.json](ui-evidence/release-0.1.70.json).
+
+## Отдельный main CI после слияния
+
+[40757244476](https://github.com/qenuternis2/allmail/actions/runs/40757244476)
+завершился ошибкой в нативном ProfileTabsSmoke при повторном старте профиля:
+`UserAgentHintsBootstrap.VerifyAsync:67` — ожидание завершения навигации
+локальной страницы проверки защиты превысило 10 секунд. Сценарий намеренно
+воспроизводит persistent camera=prompt / Browser.resetPermissions fallback
+(`ProfileTabsSmoke.cs:124`). Открытие целевого сайта заблокировано. Точная причина таймаута не установлена; это не
+объявляется ошибкой performance benchmark (p95 135.57 ms, проверка прошла).
+Код этого пути между успешным проверенным коммитом и merge не менялся.
+Сборка, 718 core / 117 JS и установщик, включая все новые сценарии отказа,
+прошли. Последующие native/DPI пункты в этом конкретном прогоне не выполнены.
+Повтор ради зелёного результата не запускался; ошибка сохранена в протоколе.
+Результат релизного CI оценивается отдельно.
+
+## Выпущенный 0.1.70
+
+[Релизный CI 40757275148](https://github.com/qenuternis2/allmail/actions/runs/40757275148)
+полностью прошёл для immutable tag v0.1.70 /
+`cb6784ceccf4cf0a3cd8ec2d5882cac80f3b0c57` без перезапуска:
+718 core / 117 JS, полный native WebView2, DPI, установщик и публикация.
+Native p95 134.64 ms. Сценарий persistent camera=prompt, на котором
+остановился отдельный main-прогон, в релизном прогоне успешно выполнен;
+его прежняя ошибка не скрывается и не объявляется исправленной.
+Все quiet/interactive refusal, SQLite/application preservation и последующее
+успешное удаление подтверждены в релизном журнале.
+
+[Выпуск](https://github.com/qenuternis2/allmail/releases/tag/v0.1.70).
+Четыре опубликованных файла скачаны через официальный GitHub assets API:
+размеры, GitHub SHA-256 и sidecars совпадают; ZIP полностью проверен CRC.
+Из архива прочитаны native/installer журналы с успешными сценариями;
+скачанные EXE в рабочей среде не запускались.
+
+- `SecureBrowser-0.1.70-proxy-win-x64.zip`: 70641016 bytes, SHA-256 `8fc8b48c3ad2c790b353ea8ff250f3ebbce9dca4eb083b6316989bf44e399587`.
+- `SecureBrowser-0.1.70-setup-win-x64.exe`: 51029356 bytes, SHA-256 `58dd8c07c373194660fa2bfb7a8913bb04fe4d22b1d6c46b6b4a5416a50a0ad2`.
+
+Сборка без цифровой подписи: сертификат не предоставлен. Полная ручная
+приёмка, оборудование Windows 11 x64, реальный desktop DPI 150/200% и
+точная причина отдельного main-таймаута остаются за пределами подтверждённого.
