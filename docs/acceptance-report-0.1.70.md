@@ -33,9 +33,27 @@ MessageBox; Inno прекращает удаление и пишет код help
 Сохранение credentials при отказах отдельно покрывают существующие core-тесты.
 
 Windows 11 ARM64 Workstation / win-x64 под эмуляцией, полный native suite и
-DPI 100/125 DesktopScale, 150/200 synthetic WM_DPICHANGED — ожидают CI.
+DPI 100/125 DesktopScale, 150/200 synthetic WM_DPICHANGED — прошли CI.
 Порог performance benchmark не меняется. Подпись не добавляется без сертификата.
 
 После изменений локально прошли 718 core / 117 JS, Release и ExperimentalProxy
-собраны без предупреждений/ошибок. Windows результаты будут записаны после CI.
+собраны без предупреждений/ошибок; smoke-проект также собран.
 Публикация и SHA-256/CRC релизных файлов пока не подтверждены.
+
+## Windows 11: проверки исходного кода
+
+[Push CI](https://github.com/qenuternis2/allmail/actions/runs/40754720836) и
+[PR CI](https://github.com/qenuternis2/allmail/actions/runs/40754726822)
+полностью прошли для `e2fe9836dba4830fa39826f8750bedccc41f7638`:
+718 core / 117 JS, полный WebView2, DPI и установщик. Runtime 156.0.4314.50.
+
+В обоих журналах подтверждены quiet helper exit 5 без диалога, interactive
+helper exit 5 с диалогом, настоящий silent uninstaller exit 1 при активной
+lease с сохранением marker/hash SQLite/программы; после освобождения lease
+uninstaller exit 0, управляемые данные удалены, внешнее вложение и общий Runtime
+сохранены. В push-прогоне отказ Inno занял около 1,7 секунды.
+
+- https://github.com/qenuternis2/allmail/actions/runs/40754720836: directory p95 163.11 ms при прежнем лимите 200 ms.
+- https://github.com/qenuternis2/allmail/actions/runs/40754726822: directory p95 140.32 ms при прежнем лимите 200 ms.
+
+Машиночитаемый протокол: [release-0.1.70.json](ui-evidence/release-0.1.70.json).

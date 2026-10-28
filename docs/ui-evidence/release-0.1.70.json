@@ -1,0 +1,53 @@
+{
+  "tag": "v0.1.70",
+  "checkedBranchCommit": "e2fe9836dba4830fa39826f8750bedccc41f7638",
+  "pullRequest": "https://github.com/qenuternis2/allmail/pull/19",
+  "approval": "User approved proposed installer change 2026-10-28",
+  "previousReleaseTimeout": {
+    "run": 40723393753,
+    "underlyingCauseConfirmed": false,
+    "messageBoxObserved": false
+  },
+  "checks": {
+    "coreTests": 718,
+    "javascriptTests": 117,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "webView2Runtime": "156.0.4314.50",
+    "dpi": {
+      "100": "DesktopScale",
+      "125": "DesktopScale",
+      "150": "SyntheticWM_DPICHANGED",
+      "200": "SyntheticWM_DPICHANGED"
+    },
+    "quietHelperActiveLease": {
+      "exitCode": 5,
+      "dialogObserved": false
+    },
+    "interactiveHelperActiveLease": {
+      "exitCode": 5,
+      "dialogObserved": true
+    },
+    "silentUninstallerActiveLease": {
+      "exitCode": 1,
+      "dataAndApplicationPreserved": true
+    },
+    "explicitRemovalAfterLeaseRelease": {
+      "exitCode": 0,
+      "externalAttachmentAndSharedRuntimePreserved": true
+    }
+  },
+  "branchChecks": [
+    {
+      "run": "https://github.com/qenuternis2/allmail/actions/runs/40754720836",
+      "conclusion": "success",
+      "directoryP95Ms": 163.11
+    },
+    {
+      "run": "https://github.com/qenuternis2/allmail/actions/runs/40754726822",
+      "conclusion": "success",
+      "directoryP95Ms": 140.32
+    }
+  ],
+  "publishedReleaseVerified": false
+}
