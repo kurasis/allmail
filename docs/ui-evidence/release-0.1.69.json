@@ -1,0 +1,97 @@
+{
+  "tag": "v0.1.69",
+  "checkedBranchCommit": "7f932088e4851a08d1b6361a365e7ab8648e8ba5",
+  "pullRequest": "https://github.com/qenuternis2/allmail/pull/18",
+  "userConfirmedCause": "Proxy traffic allowance exhausted; proxy also failed in other software",
+  "providerStatusFromOriginalReports": null,
+  "originalReports": [
+    {
+      "version": "0.1.68",
+      "failure": "AutoTimeZoneBootstrap NoAddress",
+      "attempts": 2,
+      "bothFamilies": "NetworkError",
+      "runtime": "156.0.4314.50"
+    },
+    {
+      "version": "0.1.68",
+      "failure": "ProxyStartupCheck Unknown/HTTP 0 with manual timezone",
+      "runtime": "156.0.4314.50"
+    }
+  ],
+  "changes": [
+    "Typed ConnectionFailed instead of crash/protection wording for expected connection refusals",
+    "Actionable proxy availability/authentication/traffic allowance advice",
+    "Canonical production ipify URL matching",
+    "Allowlisted relay stage/status/SocketError and native network/CORS metadata",
+    "Local synthetic relay HTTP 502 rejected as website connectivity"
+  ],
+  "checks": {
+    "coreTests": 707,
+    "javascriptTests": 117,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "dpi": {
+      "100": "DesktopScale",
+      "125": "DesktopScale",
+      "150": "SyntheticWM_DPICHANGED",
+      "200": "SyntheticWM_DPICHANGED"
+    },
+    "webDesignGuidelinesSha256": "d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234",
+    "webView2Runtime": "156.0.4314.50",
+    "proxyExhaustionSimulation": "pass; real relay CONNECT 403, default ipify endpoints, manual timezone refusal, correct connection dialog and recovery",
+    "synthetic502Rejected": "pass"
+  },
+  "limitations": [
+    "No provider balance API; status alone does not prove quota exhaustion",
+    "Last observed relay failure may concern another concurrent request",
+    "Early native events may be absent",
+    "External plaintext HTTP response origin cannot always distinguish proxy vs site",
+    "Known UI performance benchmark variability; threshold unchanged"
+  ],
+  "intermediateChecks": [
+    {
+      "runs": [
+        40718208213,
+        40718047827
+      ],
+      "conclusion": "failure",
+      "reason": "Expected null HTTP status for invalid IP response; native observer now correctly captured HTTP 200; invalid IP still rejected. Test updated; app code unchanged."
+    },
+    {
+      "run": 40717491303,
+      "conclusion": "cancelled",
+      "reason": "Superseded by synthetic relay 502 guard/test."
+    }
+  ],
+  "branchChecks": [
+    {
+      "run": "https://github.com/qenuternis2/allmail/actions/runs/40720621604",
+      "conclusion": "success",
+      "directoryP95Ms": 95.6
+    },
+    {
+      "run": "https://github.com/qenuternis2/allmail/actions/runs/40720631408",
+      "conclusion": "success",
+      "directoryP95Ms": 135.74
+    }
+  ],
+  "sourceCommit": "d2daf7d452e95a27e55b71aa35bb1f02c22c7554",
+  "releaseWorkflow": "https://github.com/qenuternis2/allmail/actions/runs/40723393753",
+  "releaseConclusion": "failure",
+  "publishedReleaseVerified": false,
+  "releaseFailure": {
+    "stage": "Package and verify installer and archive",
+    "reason": "5-minute timeout at operation 5 explicit data-removing uninstall",
+    "artifactId": 12833001859,
+    "artifactCrc": "pass",
+    "helperProcessAliveAtCleanup": true,
+    "messageBoxObserved": false,
+    "rootCauseConfirmed": false,
+    "rerun": false
+  },
+  "mainCheck": {
+    "run": "https://github.com/qenuternis2/allmail/actions/runs/40723384461",
+    "conclusion": "success",
+    "directoryP95Ms": 124.29
+  }
+}
