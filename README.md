@@ -384,7 +384,7 @@ Runtime Default — `AllMails-v39-previous-default`). Перенос выпол�
 ./build.ps1                       # restore, build Core + Experimental, тесты ядра
 ./build.ps1 -Publish              # + self-contained win-x64 в artifacts/
 dotnet test tests/ProtonProfiles.Core.Tests
-node --test tests/webrtc-guard.test.mjs tests/fingerprint.test.mjs tests/audio-guard.test.mjs tests/residual-guard.test.mjs  # Node.js 22+; семантика JS, не проверка WebView2
+node --test tests/webrtc-guard.test.mjs tests/fingerprint.test.mjs tests/audio-guard.test.mjs tests/residual-guard.test.mjs tests/geoip-bootstrap.test.mjs  # Node.js 22+; семантика JS, не проверка WebView2
 ```
 
 На Linux/macOS собирается только для проверки компиляции (`EnableWindowsTargeting`); это не проверка поведения WebView2.
