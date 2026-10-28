@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../../src/ProtonProfiles.App/Services/UninstallCommand.cs" Link="UninstallCommand.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\ProtonProfiles.Core\ProtonProfiles.Core.csproj" />

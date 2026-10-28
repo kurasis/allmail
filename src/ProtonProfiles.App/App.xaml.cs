@@ -21,9 +21,10 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        if (e.Args.SequenceEqual(new[] { "--remove-managed-data", "--confirmed" }))
+        if (UninstallCommand.TryParse(e.Args, out var quiet))
         {
-            var result = await UninstallData.RemoveAsync();
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var result = await UninstallData.RemoveAsync(quiet);
             Shutdown(result);
             return;
         }
