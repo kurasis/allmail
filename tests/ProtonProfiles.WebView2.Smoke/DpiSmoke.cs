@@ -130,6 +130,13 @@ internal static class DpiSmoke
                 protectionFailure.Show();
                 try { await Scale(protectionFailure, target, real); Check(protectionFailure, "profile-protection-failure", percent, mode); }
                 finally { protectionFailure.Close(); }
+                var connectionFailure = new ProfileCrashWindow(shell, "Профиль · отказ прокси", new(
+                    new(profile.Id, 1), ProfileCrashFailure.Startup(new ProxyConnectionException(
+                        new(0, 0, false, new(true, null, GeoIpNetworkError.TunnelConnectionFailed, false)), new(ProxyRelayStage.Tunnel, 403))),
+                    Path.Combine(paths.LogsRoot, "CrashReports", "SecureBrowser-connection-example.json"), null));
+                connectionFailure.Show();
+                try { await Scale(connectionFailure, target, real); Check(connectionFailure, "profile-connection-failure", percent, mode); }
+                finally { connectionFailure.Close(); }
                 Exception? failure = null;
                 _ = shell.Dispatcher.BeginInvoke(new Action(async () =>
                 {

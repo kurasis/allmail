@@ -91,6 +91,7 @@ internal static class Program
                 await RunAsync(window, root, "strict-fingerprint", BrowserArguments.Build(null, graphics: GraphicsPolicy.StrictFingerprintExperimental), enforce: true, blockCanvas: true, blockAudio: true, allowRtc: true, normalizeDpr: true, blockSpeech: true, blockUaHints: true, blockFontAccess: true, normalizeCpu: true, blockDevices: true, blockPressure: true, blockExtras: true)
                     .WaitAsync(TimeSpan.FromSeconds(90));
                 await PrivacyExceptionsSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(90));
+                await GeoIpTimeZoneSmoke.RunProxyRefusalAsync(window,root).WaitAsync(TimeSpan.FromSeconds(45));
                 await GeoIpTimeZoneSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(70));
                 await GeoIpTimeZoneSmoke.RunAsync(window,root, legacy: true).WaitAsync(TimeSpan.FromSeconds(70));
                 await TimeZoneSmoke.RunAsync(window,root).WaitAsync(TimeSpan.FromSeconds(90));

@@ -5,6 +5,7 @@ using System.Text;
 using ProtonProfiles.Core.Credentials;
 using ProtonProfiles.Core.Model;
 using ProtonProfiles.Core.Network;
+using ProtonProfiles.Core.Diagnostics;
 
 namespace ProtonProfiles.Core.Tests;
 
@@ -100,6 +101,33 @@ public sealed class AuthenticatedProxyRelayTests
         using var relay=new AuthenticatedProxyRelay(proxy.Endpoint,Credential,_=>{});
         using var client=await Connect(relay);await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes(request));
         Assert.Contains("502",await Headers(client.GetStream()));Assert.Equal(0,calls);
+        Assert.Null(relay.LastFailure); // Invalid local requests are not upstream proxy failures.
+    }
+
+    [Fact]
+    public async Task Quota_style_connect_refusal_is_reported_without_forwarding_body_and_recovers()
+    {
+        var blocked = true;
+        using var proxy = new Server(async (stream, _) =>
+        {
+            await Reply(stream, blocked ? "403 Forbidden" : "200 Connection Established");
+        });
+        using var relay = new AuthenticatedProxyRelay(proxy.Endpoint, Credential, _ => { });
+        using (var client = await Connect(relay))
+        {
+            await client.GetStream().WriteAsync("CONNECT private.invalid:443 HTTP/1.1\r\n\r\n"u8.ToArray());
+            Assert.Contains("502", await Headers(client.GetStream()));
+        }
+        Assert.Equal(new(ProxyRelayStage.Tunnel, 403), relay.LastFailure);
+        Assert.Contains("лимит трафика", ProxyConnectionMessages.Describe(relay.LastFailure));
+        Assert.DoesNotContain("private", System.Text.Json.JsonSerializer.Serialize(relay.LastFailure));
+        blocked = false;
+        using (var client = await Connect(relay))
+        {
+            await client.GetStream().WriteAsync("CONNECT private.invalid:443 HTTP/1.1\r\n\r\n"u8.ToArray());
+            Assert.Contains("200", await Headers(client.GetStream()));
+        }
+        proxy.AssertHealthy();
     }
 
     [Fact]
@@ -111,7 +139,12 @@ public sealed class AuthenticatedProxyRelayTests
         using var relay=new AuthenticatedProxyRelay(upstream!,Credential,_=>{});
         using var client=await Connect(relay);
         await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{((IPEndPoint)destination.LocalEndpoint).Port} HTTP/1.1\r\n\r\n"));
-        Assert.Contains("502",await Headers(client.GetStream()));Assert.False(destination.Pending());
+        var response = await Headers(client.GetStream());
+        Assert.Contains("502", response);
+        Assert.Contains(AuthenticatedProxyRelay.FailureHeaderName + ": " + AuthenticatedProxyRelay.FailureHeaderValue, response);
+        Assert.False(destination.Pending());
+        Assert.Equal(ProxyRelayStage.Connect, relay.LastFailure?.Stage);
+        Assert.Equal(SocketError.ConnectionRefused, relay.LastFailure?.SocketError);
     }
 
     [Fact]

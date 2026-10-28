@@ -14,7 +14,9 @@ public sealed class ProfileCrashWindow : Window
 {
     public ProfileCrashWindow(Window owner, string? profileName, ProfileCrashNotification notification)
     {
-        Title = "Сбой профиля — SecureBrowser";
+        var connectionFailure = notification.Failure.Kind == ProfileCrashKind.ConnectionFailed;
+        var heading = connectionFailure ? "Ошибка соединения" : "Сбой профиля";
+        Title = heading + " — SecureBrowser";
         Owner = owner;
         Width = Math.Min(580, SystemParameters.WorkArea.Width - 40);
         MaxHeight = Math.Max(240, SystemParameters.WorkArea.Height - 40);
@@ -23,11 +25,12 @@ public sealed class ProfileCrashWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         var root = new StackPanel { Margin = new Thickness(24) };
-        root.Children.Add(new TextBlock { Text = "Сбой профиля", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        root.Children.Add(new TextBlock { Text = heading, FontSize = 20, FontWeight = FontWeights.SemiBold });
         if (!string.IsNullOrWhiteSpace(profileName))
             root.Children.Add(new TextBlock { Text = profileName, TextWrapping = TextWrapping.Wrap, MaxHeight = 50, TextTrimming = TextTrimming.CharacterEllipsis });
         root.Children.Add(new TextBlock { Text = ProfileCrashReport.Summary(notification.Failure), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 8) });
-        root.Children.Add(new TextBlock { Text = $"Тип: {notification.Failure.Kind}; причина: {notification.Failure.Reason}; код: {notification.Failure.ExitCode?.ToString() ?? "не указан"}.", TextWrapping = TextWrapping.Wrap });
+        if (!connectionFailure)
+            root.Children.Add(new TextBlock { Text = $"Тип: {notification.Failure.Kind}; причина: {notification.Failure.Reason}; код: {notification.Failure.ExitCode?.ToString() ?? "не указан"}.", TextWrapping = TextWrapping.Wrap });
         if (notification.Failure.Kind is ProfileCrashKind.ProtectionFailed or ProfileCrashKind.StartupFailed)
             root.Children.Add(new TextBlock { Text = $"Компонент: {notification.Failure.Area}; HRESULT: {notification.Failure.HResultHex ?? "не указан"}.", TextWrapping = TextWrapping.Wrap });
         if (notification.Failure.HResult == unchecked((int)0x80040154))
