@@ -11,6 +11,9 @@ namespace ProtonProfiles.Core.Network;
 /// <summary>Per-profile HTTP forwarder. CONNECT stays opaque; only the configured upstream is connected.</summary>
 public sealed class AuthenticatedProxyRelay : IDisposable
 {
+    // RFC 9209 header on local synthetic errors only; never an outgoing request header.
+    public const string FailureHeaderName = "Proxy-Status";
+    public const string FailureHeaderValue = "local; error=proxy_internal_error";
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<TcpClient, byte> _clients = new();
@@ -154,7 +157,7 @@ public sealed class AuthenticatedProxyRelay : IDisposable
         throw new InvalidDataException("Incomplete proxy headers.");
     }
     private static Task ErrorAsync(Stream stream, string status, CancellationToken token) => stream.WriteAsync(
-        Encoding.ASCII.GetBytes("HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), token).AsTask();
+        Encoding.ASCII.GetBytes("HTTP/1.1 " + status + "\r\n" + FailureHeaderName + ": " + FailureHeaderValue + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), token).AsTask();
 
     public void Dispose()
     {

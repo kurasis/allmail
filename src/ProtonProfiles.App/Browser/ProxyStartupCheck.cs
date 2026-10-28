@@ -1,5 +1,6 @@
 using Microsoft.Web.WebView2.Core;
 using ProtonProfiles.Core.Diagnostics;
+using ProtonProfiles.Core.Network;
 
 namespace ProtonProfiles.App.Browser;
 
@@ -13,6 +14,7 @@ internal static class ProxyStartupCheck
         var completed = new TaskCompletionSource<(int Status, CoreWebView2WebErrorStatus Error, bool Success)>(TaskCreationOptions.RunContinuationsAsynchronously);
         ulong? navigationId = null;
         var confirmed = false;
+        var localRelayError = false;
         var observed = new HashSet<string>(StringComparer.Ordinal);
         static string Key(string uri)
         {
@@ -29,6 +31,14 @@ internal static class ProxyStartupCheck
             // Receiving headers is sufficient for connectivity. Waiting for document
             // completion rejects valid sites that redirect with JavaScript or stop loading.
             var status = e.Response.StatusCode;
+            if (observed.Contains(Key(e.Request.Uri))
+                && e.Response.Headers.Contains(AuthenticatedProxyRelay.FailureHeaderName)
+                && e.Response.Headers.GetHeader(AuthenticatedProxyRelay.FailureHeaderName) == AuthenticatedProxyRelay.FailureHeaderValue)
+            {
+                localRelayError = true;
+                completed.TrySetResult((status, CoreWebView2WebErrorStatus.Unknown, false));
+                return;
+            }
             if (status is >= 200 and <= 599 and not 407 && observed.Contains(Key(e.Request.Uri)))
                 completed.TrySetResult((status, CoreWebView2WebErrorStatus.Unknown, true));
         }
@@ -49,7 +59,7 @@ internal static class ProxyStartupCheck
             var result = await completed.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
             // A site's 401/403/429 challenge still proves that an HTTP response arrived.
             // Proxy authentication and transport/TLS failures must keep the revision pending.
-            var receivedResponse = result.Status is >= 200 and <= 599 and not 407
+            var receivedResponse = !localRelayError && result.Status is >= 200 and <= 599 and not 407
                 && result.Error is CoreWebView2WebErrorStatus.Unknown
                     or CoreWebView2WebErrorStatus.ErrorHttpInvalidServerResponse
                     or CoreWebView2WebErrorStatus.ValidAuthenticationCredentialsRequired;

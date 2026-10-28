@@ -139,7 +139,10 @@ public sealed class AuthenticatedProxyRelayTests
         using var relay=new AuthenticatedProxyRelay(upstream!,Credential,_=>{});
         using var client=await Connect(relay);
         await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{((IPEndPoint)destination.LocalEndpoint).Port} HTTP/1.1\r\n\r\n"));
-        Assert.Contains("502",await Headers(client.GetStream()));Assert.False(destination.Pending());
+        var response = await Headers(client.GetStream());
+        Assert.Contains("502", response);
+        Assert.Contains(AuthenticatedProxyRelay.FailureHeaderName + ": " + AuthenticatedProxyRelay.FailureHeaderValue, response);
+        Assert.False(destination.Pending());
         Assert.Equal(ProxyRelayStage.Connect, relay.LastFailure?.Stage);
         Assert.Equal(SocketError.ConnectionRefused, relay.LastFailure?.SocketError);
     }

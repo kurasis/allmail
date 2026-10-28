@@ -67,6 +67,13 @@ internal static class GeoIpTimeZoneSmoke
             report.Close();
             upstream.ConnectFailureStatus = 0;
             await ProxyStartupCheck.NavigateAsync(core, "http://geoip-egress.invalid/recovered", CancellationToken.None, true, () => relay.LastFailure);
+            upstream.Stop();
+            try
+            {
+                await ProxyStartupCheck.NavigateAsync(core, "http://geoip-egress.invalid/local-relay-failure", CancellationToken.None, true, () => relay.LastFailure);
+                throw new InvalidOperationException("Synthetic relay HTTP 502 was mistaken for website connectivity.");
+            }
+            catch (ProxyConnectionException e) when (e.ObservedRelayFailure?.Stage == ProxyRelayStage.Connect) { }
             Console.WriteLine("PASS: exhausted-proxy simulation; real authenticated relay CONNECT 403; production default ipify URLs retain native evidence; manual timezone fails closed; connection-error window, not browser-crash wording; connection works again after provider restores access.");
         }
         finally { window.Content = null; await exited.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
