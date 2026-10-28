@@ -128,7 +128,7 @@ internal static class GeoIpTimeZoneSmoke
                     throw new InvalidOperationException("Transient discovery did not recover exactly once through the proxy.");
                 await ExpectDiscoveryFailureAsync("/always-unavailable", GeoIpDiscoveryReason.NoAddress, 2, GeoIpEndpointStatus.HttpError, 503);
                 await ExpectDiscoveryFailureAsync("/forbidden", GeoIpDiscoveryReason.NoAddress, 1, GeoIpEndpointStatus.HttpError, 403);
-                await ExpectDiscoveryFailureAsync("/private-ip", GeoIpDiscoveryReason.InvalidResponse, 1, GeoIpEndpointStatus.Unknown, null);
+                await ExpectDiscoveryFailureAsync("/private-ip", GeoIpDiscoveryReason.InvalidResponse, 1, GeoIpEndpointStatus.Unknown, 200);
                 try
                 {
                     await AutoTimeZoneBootstrap.DiscoverAsync(core,
