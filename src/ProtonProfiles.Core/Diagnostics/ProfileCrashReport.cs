@@ -29,6 +29,7 @@ public sealed record ProfileCrashFailure(ProfileCrashKind Kind, ProfileCrashReas
 {
     public string[]? ManagedFrames { get; init; }
     public BrowserProtocolFailure? Protocol { get; init; }
+    public GeoIpDiscoveryFailure? GeoIpDiscovery { get; init; }
     public string? HResultHex => HResult is { } code ? $"0x{code:X8}" : null;
     public static ProfileCrashFailure Protection(ProfileFailureArea area, Exception? error = null) => new(
         ProfileCrashKind.ProtectionFailed, ProfileCrashReason.Unexpected, null,
@@ -36,7 +37,8 @@ public sealed record ProfileCrashFailure(ProfileCrashKind Kind, ProfileCrashReas
         { ManagedFrames = TechnicalFrames(error), Protocol = (error as BrowserProtocolException)?.Failure };
     public static ProfileCrashFailure Startup(Exception error) => new(
         ProfileCrashKind.StartupFailed, ProfileCrashReason.LaunchFailed, null,
-        ProfileCrashSource.BrowserEnvironment, ProfileFailureArea.ProfileStartup, error.HResult) { ManagedFrames = TechnicalFrames(error) };
+        ProfileCrashSource.BrowserEnvironment, ProfileFailureArea.ProfileStartup, error.HResult)
+        { ManagedFrames = TechnicalFrames(error), GeoIpDiscovery = (error as GeoIpDiscoveryException)?.Failure };
 
     // Only application/SDK method symbols. Never raw StackTrace strings, file paths, line numbers or argument values.
     private static string[]? TechnicalFrames(Exception? error) => error is null ? null
