@@ -1,4 +1,5 @@
 using Microsoft.Web.WebView2.Core;
+using ProtonProfiles.Core.Diagnostics;
 
 namespace ProtonProfiles.App.Browser;
 
@@ -6,9 +7,10 @@ namespace ProtonProfiles.App.Browser;
 internal static class ProxyStartupCheck
 {
     public static async Task NavigateAsync(CoreWebView2 core, string address, CancellationToken cancellationToken,
-        bool restoreServiceWorkers)
+        bool restoreServiceWorkers, Func<ProxyRelayFailure?>? relayFailure = null)
     {
-        var completed = new TaskCompletionSource<(int Status, CoreWebView2WebErrorStatus Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var monitor = new StartupNetworkMonitor(core, address);
+        var completed = new TaskCompletionSource<(int Status, CoreWebView2WebErrorStatus Error, bool Success)>(TaskCreationOptions.RunContinuationsAsynchronously);
         ulong? navigationId = null;
         var confirmed = false;
         var observed = new HashSet<string>(StringComparer.Ordinal);
@@ -28,11 +30,11 @@ internal static class ProxyStartupCheck
             // completion rejects valid sites that redirect with JavaScript or stop loading.
             var status = e.Response.StatusCode;
             if (status is >= 200 and <= 599 and not 407 && observed.Contains(Key(e.Request.Uri)))
-                completed.TrySetResult((status, CoreWebView2WebErrorStatus.Unknown));
+                completed.TrySetResult((status, CoreWebView2WebErrorStatus.Unknown, true));
         }
         void Finished(object? sender, CoreWebView2NavigationCompletedEventArgs e)
         {
-            if (navigationId == e.NavigationId) completed.TrySetResult((e.HttpStatusCode, e.WebErrorStatus));
+            if (navigationId == e.NavigationId) completed.TrySetResult((e.HttpStatusCode, e.WebErrorStatus, e.IsSuccess));
         }
         core.NavigationStarting += Starting;
         core.NavigationCompleted += Finished;
@@ -52,8 +54,12 @@ internal static class ProxyStartupCheck
                     or CoreWebView2WebErrorStatus.ErrorHttpInvalidServerResponse
                     or CoreWebView2WebErrorStatus.ValidAuthenticationCredentialsRequired;
             if (!receivedResponse)
-                throw new InvalidOperationException($"Проверка подключения через прокси не прошла: {result.Error}, HTTP {result.Status}. Настройки не применены.");
+                throw new ProxyConnectionException(new((int)result.Error, result.Status, result.Success, monitor.Observation[0]), relayFailure?.Invoke());
             confirmed = true;
+        }
+        catch (TimeoutException)
+        {
+            throw new ProxyConnectionException(new((int)CoreWebView2WebErrorStatus.Timeout, 0, false, monitor.Observation[0]), relayFailure?.Invoke());
         }
         finally
         {

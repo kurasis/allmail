@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using ProtonProfiles.Core.Credentials;
 using ProtonProfiles.Core.Model;
+using ProtonProfiles.Core.Diagnostics;
 
 namespace ProtonProfiles.Core.Network;
 
@@ -19,6 +20,9 @@ public sealed class AuthenticatedProxyRelay : IDisposable
     private readonly Task _accept;
     private readonly CancellationToken _token;
     public ProxyEndpoint Endpoint { get; }
+    private ProxyRelayFailure? _lastFailure;
+    /// <summary>Last observed upstream failure; may concern a different concurrent request. No target or credentials.</summary>
+    public ProxyRelayFailure? LastFailure => Volatile.Read(ref _lastFailure);
 
     public AuthenticatedProxyRelay(ProxyEndpoint upstream, ProxyCredential credential, Action<string> problem)
     {
@@ -48,6 +52,7 @@ public sealed class AuthenticatedProxyRelay : IDisposable
 
     private async Task HandleAsync(TcpClient downstream)
     {
+        var stage = ProxyRelayStage.ClientRequest;
         using (downstream)
         try
         {
@@ -79,23 +84,27 @@ public sealed class AuthenticatedProxyRelay : IDisposable
                 _clients.TryAdd(upstream, 0);
                 try
                 {
+                    stage = ProxyRelayStage.Connect;
                     await upstream.ConnectAsync(_upstream.Host, _upstream.Port, _token).AsTask().WaitAsync(TimeSpan.FromSeconds(15), _token);
                     var network = upstream.GetStream();
+                    stage = ProxyRelayStage.SendRequest;
                     await network.WriteAsync(Encoding.Latin1.GetBytes(outbound), _token);
                     Task? upload = tunnel ? null : stream.CopyToAsync(network, _token);
+                    stage = ProxyRelayStage.ReadResponse;
                     var response = await ReadHeadersAsync(network, _token).WaitAsync(TimeSpan.FromSeconds(15), _token);
                     var statusLine = response.Split("\r\n")[0].Split(' ');
                     if (statusLine.Length < 2 || !int.TryParse(statusLine[1], out var status)) throw new IOException();
                     if (status == 407)
                     {
                         if (tunnel && attempt == 0) continue;
-                        _problem("Прокси отклонил учётные данные. Проверьте логин и пароль в настройках профиля.");
+                        Volatile.Write(ref _lastFailure, new(ProxyRelayStage.Authentication, status));
+                        _problem(ProxyConnectionMessages.Describe(LastFailure));
                         await ErrorAsync(stream, "502 Bad Gateway", _token);
                         return;
                     }
                     if (tunnel)
                     {
-                        if (status != 200) { await ErrorAsync(stream, "502 Bad Gateway", _token); return; }
+                        if (status != 200) { Volatile.Write(ref _lastFailure, new(ProxyRelayStage.Tunnel, status)); await ErrorAsync(stream, "502 Bad Gateway", _token); return; }
                         await stream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), _token);
                         upload = stream.CopyToAsync(network, _token);
                     }
@@ -108,6 +117,7 @@ public sealed class AuthenticatedProxyRelay : IDisposable
                             || !IsHeader(line, "Proxy-Authenticate") && !IsHeader(line, "Connection"))) + "\r\nConnection: close\r\n\r\n";
                         await stream.WriteAsync(Encoding.Latin1.GetBytes(forwarded), _token);
                     }
+                    stage = ProxyRelayStage.Established;
                     await Task.WhenAny(upload!, network.CopyToAsync(stream, _token));
                     return;
                 }
@@ -117,7 +127,14 @@ public sealed class AuthenticatedProxyRelay : IDisposable
         catch (Exception e) when (e is IOException or InvalidDataException or SocketException or OperationCanceledException or ObjectDisposedException or TimeoutException)
         {
             if (!_token.IsCancellationRequested)
+            {
+                if (stage is not (ProxyRelayStage.ClientRequest or ProxyRelayStage.Established))
+                {
+                    var socket = e as SocketException ?? e.InnerException as SocketException;
+                    Volatile.Write(ref _lastFailure, new(stage, SocketError: socket?.SocketErrorCode, TimedOut: e is TimeoutException));
+                }
                 try { await ErrorAsync(downstream.GetStream(), "502 Bad Gateway", _token); } catch { }
+            }
         }
         finally { _clients.TryRemove(downstream, out _); }
     }

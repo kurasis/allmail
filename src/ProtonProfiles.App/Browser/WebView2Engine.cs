@@ -236,7 +236,7 @@ public sealed class WebView2Engine : IBrowserEngine
                 if (config.UserAgentMode == UserAgentMode.Custom) core.Settings.UserAgent = config.CustomUserAgent!;
                 await ClientHintsRequests.ForCore(core, () => !session.IsClosing && request.IsCurrentGeneration(context),
                     reason => StopAfterPrivacyFailureAsync(session, request, reason), stripClientHints: UserAgentHintsPrivacy.IsEnabled(config.GraphicsPolicy)).ConfigureAsync();
-                var addresses = await AutoTimeZoneBootstrap.DiscoverAsync(core, cancellationToken);
+                var addresses = await AutoTimeZoneBootstrap.DiscoverAsync(core, cancellationToken, relayFailure: () => relay?.LastFailure);
                 if (!request.IsCurrentGeneration(context) || cancellationToken.IsCancellationRequested) return session;
                 session.AutoTimeZone = new GeoIpTimeZoneDatabase(_paths).Resolve(addresses);
                 config = config with { BrowserTimeZoneAuto = false, BrowserTimeZoneId = session.AutoTimeZone.TimeZoneId };
@@ -249,7 +249,7 @@ public sealed class WebView2Engine : IBrowserEngine
         catch (Exception e)
         {
             await session.CloseAsync();
-            throw new BrowserStartException("Не удалось применить защиту страницы; открытие заблокировано: " + e.Message,
+            throw new BrowserStartException(e is GeoIpDiscoveryException ? e.Message : "Не удалось применить защиту страницы; открытие заблокировано: " + e.Message,
                 processMayExist: true, partialSession: session, inner: e);
         }
         view.ZoomFactor = config.ZoomFactor;
@@ -269,14 +269,15 @@ public sealed class WebView2Engine : IBrowserEngine
             {
                 var checkAddress = firstAddress == "about:blank" ? navigation.StartUri.AbsoluteUri : firstAddress;
                 await ProxyStartupCheck.NavigateAsync(core, checkAddress, cancellationToken,
-                    !StandardFingerprintPrivacy.IsEnabled(config.GraphicsPolicy) || ProfilePrivacy.Allows(config, PrivacyException.ServiceWorkers));
+                    !StandardFingerprintPrivacy.IsEnabled(config.GraphicsPolicy) || ProfilePrivacy.Allows(config, PrivacyException.ServiceWorkers),
+                    () => relay?.LastFailure);
                 if (!request.IsCurrentGeneration(context) || cancellationToken.IsCancellationRequested) return session;
                 if (checkAddress != firstAddress) core.Navigate(firstAddress);
             }
             catch (Exception e)
             {
                 await session.CloseAsync();
-                throw new BrowserStartException("Подключение через прокси не подтверждено; настройки не применены. " + e.Message,
+                throw new BrowserStartException(e is ProxyConnectionException ? e.Message : "Подключение через прокси не подтверждено; настройки не применены. " + e.Message,
                     processMayExist: true, partialSession: session, inner: e);
             }
         }

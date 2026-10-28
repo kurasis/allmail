@@ -10,7 +10,7 @@ namespace ProtonProfiles.App.Browser;
 internal static class AutoTimeZoneBootstrap
 {
     internal static async Task<IPAddress[]> DiscoverAsync(CoreWebView2 core, CancellationToken cancellationToken = default,
-        string ipv4Url = "https://api.ipify.org?format=json", string ipv6Url = "https://api6.ipify.org?format=json")
+        string ipv4Url = "https://api.ipify.org?format=json", string ipv6Url = "https://api6.ipify.org?format=json", Func<ProxyRelayFailure?>? relayFailure = null)
     {
         if (core.Source != "about:blank") throw new InvalidOperationException("Автоопределение должно выполняться до открытия сайта.");
         var expression = $$"""
@@ -28,40 +28,13 @@ internal static class AutoTimeZoneBootstrap
             })))()
             """;
         await core.CallDevToolsProtocolMethodAsync("Network.setBypassServiceWorker", "{\"bypass\":true}");
-        var requests = core.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent");
-        var failures = core.GetDevToolsProtocolEventReceiver("Network.loadingFailed");
-        var requestFamilies = new Dictionary<string, int>(StringComparer.Ordinal);
-        var networkErrors = new GeoIpNetworkError[2];
-        var corsFailures = new bool[2];
-        void Requested(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
-        {
-            if (!string.IsNullOrEmpty(e.SessionId)) return;
-            using var json = JsonDocument.Parse(e.ParameterObjectAsJson);
-            var request = json.RootElement.GetProperty("request");
-            var url = request.GetProperty("url").GetString();
-            var family = url == ipv4Url ? 0 : url == ipv6Url ? 1 : -1;
-            if (family >= 0 && json.RootElement.GetProperty("requestId").GetString() is { } id)
-                requestFamilies[id] = family;
-        }
-        void Failed(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
-        {
-            if (!string.IsNullOrEmpty(e.SessionId)) return;
-            using var json = JsonDocument.Parse(e.ParameterObjectAsJson);
-            var root = json.RootElement;
-            if (root.GetProperty("requestId").GetString() is not { } id || !requestFamilies.TryGetValue(id, out var family)) return;
-            networkErrors[family] = GeoIpDiscoveryFailure.ClassifyNetworkError(root.GetProperty("errorText").GetString());
-            corsFailures[family] = root.TryGetProperty("corsErrorStatus", out _);
-        }
-        requests.DevToolsProtocolEventReceived += Requested;
-        failures.DevToolsProtocolEventReceived += Failed;
+        using var monitor = new StartupNetworkMonitor(core, ipv4Url, ipv6Url);
         try
         {
             await core.CallDevToolsProtocolMethodAsync("Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0,\"maxPostDataSize\":0}");
             for (var attempt = 1; ; attempt++)
             {
-                requestFamilies.Clear();
-                Array.Clear(networkErrors);
-                Array.Clear(corsFailures);
+                monitor.Observation.Reset();
                 cancellationToken.ThrowIfCancellationRequested();
                 if (core.Source != "about:blank") throw new InvalidOperationException("Автоопределение должно выполняться до открытия сайта.");
                 string raw;
@@ -88,14 +61,12 @@ internal static class AutoTimeZoneBootstrap
         {
             throw new GeoIpDiscoveryException(e.Failure with
             {
-                Ipv4NetworkError = networkErrors[0], Ipv6NetworkError = networkErrors[1],
-                Ipv4CorsFailure = corsFailures[0], Ipv6CorsFailure = corsFailures[1],
-            });
-        }
-        finally
-        {
-            requests.DevToolsProtocolEventReceived -= Requested;
-            failures.DevToolsProtocolEventReceived -= Failed;
+                Ipv4NetworkError = monitor.Observation[0].NetworkError, Ipv6NetworkError = monitor.Observation[1].NetworkError,
+                Ipv4CorsFailure = monitor.Observation[0].CorsFailure, Ipv6CorsFailure = monitor.Observation[1].CorsFailure,
+                Ipv4RequestObserved = monitor.Observation[0].RequestObserved, Ipv6RequestObserved = monitor.Observation[1].RequestObserved,
+                Ipv4HttpStatus = e.Failure.Ipv4HttpStatus ?? monitor.Observation[0].HttpStatus,
+                Ipv6HttpStatus = e.Failure.Ipv6HttpStatus ?? monitor.Observation[1].HttpStatus,
+            }, relayFailure?.Invoke());
         }
     }
 

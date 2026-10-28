@@ -18,6 +18,8 @@ public sealed record GeoIpDiscoveryFailure(GeoIpDiscoveryReason Reason, int Atte
     public GeoIpNetworkError Ipv6NetworkError { get; init; }
     public bool Ipv4CorsFailure { get; init; }
     public bool Ipv6CorsFailure { get; init; }
+    public bool Ipv4RequestObserved { get; init; }
+    public bool Ipv6RequestObserved { get; init; }
 
     public static GeoIpNetworkError ClassifyNetworkError(string? error) => error switch
     {
@@ -40,10 +42,13 @@ public sealed record GeoIpDiscoveryFailure(GeoIpDiscoveryReason Reason, int Atte
 public sealed class GeoIpDiscoveryException : IOException
 {
     public GeoIpDiscoveryFailure Failure { get; }
+    public ProxyRelayFailure? ObservedRelayFailure { get; }
 
-    public GeoIpDiscoveryException(GeoIpDiscoveryFailure failure) : base(
-        "Не удалось определить IP выхода для автоматического часового пояса. Проверьте соединение и прокси; автоматический пояс не применён.")
+    public GeoIpDiscoveryException(GeoIpDiscoveryFailure failure, ProxyRelayFailure? observed = null) : base(observed is null
+        ? "Не удалось определить IP выхода для автоматического часового пояса. Проверьте соединение, прокси и доступность сервисов определения IP."
+        : ProxyConnectionMessages.Describe(observed))
     {
         Failure = failure;
+        ObservedRelayFailure = observed;
     }
 }

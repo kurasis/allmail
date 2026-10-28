@@ -16,9 +16,62 @@ using ProtonProfiles.Core.Model;
 using ProtonProfiles.Core.Network;
 using ProtonProfiles.Core.Privacy;
 using ProtonProfiles.Core.Storage;
+using ProtonProfiles.Core.Credentials;
+using ProtonProfiles.App.Dialogs;
 
 internal static class GeoIpTimeZoneSmoke
 {
+    public static async Task RunProxyRefusalAsync(Window window, string root)
+    {
+        using var upstream = new IpServer(true) { ConnectFailureStatus = 403 };
+        ProxyEndpoint.TryCreate("http", "127.0.0.1", upstream.Port, out var endpoint, out _);
+        using var relay = new AuthenticatedProxyRelay(endpoint!, new ProxyCredential("fixture", "fixture-secret"), _ => { });
+        var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "proxy-quota-refusal"), new()
+        { AdditionalBrowserArguments = BrowserArguments.Build(relay.Endpoint, graphics: GraphicsPolicy.BlockWebGlAndWebGpuExperimental), ExclusiveUserDataFolderAccess = true });
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
+        try
+        {
+            using var view = new WebView2(); window.Content = view;
+            await view.EnsureCoreWebView2Async(environment);
+            var core = view.CoreWebView2;
+            await ClientHintsRequests.ForCore(core, () => true, null, stripClientHints: false).ConfigureAsync();
+            try
+            {
+                // Exact production defaults intentionally omit '/' before '?': Chromium canonicalizes them.
+                await AutoTimeZoneBootstrap.DiscoverAsync(core, relayFailure: () => relay.LastFailure);
+                throw new InvalidOperationException("Refused proxy allowed IP discovery.");
+            }
+            catch (GeoIpDiscoveryException e)
+            {
+                if (!e.Failure.Ipv4RequestObserved || !e.Failure.Ipv6RequestObserved
+                    || e.Failure.Ipv4NetworkError == GeoIpNetworkError.None || e.Failure.Ipv6NetworkError == GeoIpNetworkError.None
+                    || e.ObservedRelayFailure?.HttpStatus != 403 || ProfileCrashFailure.Startup(e).Kind != ProfileCrashKind.ConnectionFailed)
+                    throw new InvalidOperationException("Default IP discovery lost native proxy refusal evidence: " + e.Failure);
+            }
+            ProfileCrashFailure? failure = null;
+            try
+            {
+                await ProxyStartupCheck.NavigateAsync(core, "https://api.ipify.org?format=json", CancellationToken.None, true, () => relay.LastFailure);
+                throw new InvalidOperationException("Manual timezone startup accepted a refused HTTPS tunnel.");
+            }
+            catch (ProxyConnectionException e)
+            {
+                failure = ProfileCrashFailure.Startup(e);
+                if (failure.Kind != ProfileCrashKind.ConnectionFailed || e.ObservedRelayFailure?.HttpStatus != 403 || !e.Failure.Network.RequestObserved)
+                    throw new InvalidOperationException("Proxy connectivity refusal was not a typed connection failure.");
+            }
+            var report = new ProfileCrashWindow(window, "Прокси: закончился трафик", new(new(Guid.NewGuid(), 1), failure!, null, "Тестовый отчёт не сохраняется."));
+            report.Show();
+            if (report.Title != "Ошибка соединения — SecureBrowser") throw new InvalidOperationException("Quota refusal still appears as a browser crash.");
+            report.Close();
+            upstream.ConnectFailureStatus = 0;
+            await ProxyStartupCheck.NavigateAsync(core, "http://geoip-egress.invalid/recovered", CancellationToken.None, true, () => relay.LastFailure);
+            Console.WriteLine("PASS: exhausted-proxy simulation; real authenticated relay CONNECT 403; production default ipify URLs retain native evidence; manual timezone fails closed; connection-error window, not browser-crash wording; connection works again after provider restores access.");
+        }
+        finally { window.Content = null; await exited.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
+    }
+
     public static async Task RunAsync(Window window, string root, bool legacy = false)
     {
         var database = new GeoIpTimeZoneDatabase(new ManagedPaths(Path.Combine(root, legacy ? "legacy-geoip" : "geoip")));
@@ -161,6 +214,7 @@ internal static class GeoIpTimeZoneSmoke
         public ConcurrentDictionary<string,int> AuthChallenges { get; } = new();
         public ConcurrentDictionary<string,int> AuthAccepted { get; } = new();
         public ConcurrentDictionary<string,int> Paths { get; } = new();
+        public int ConnectFailureStatus;
         public IpServer(bool proxy, bool https = false, bool html = false)
         {
             if (https)
@@ -197,6 +251,8 @@ internal static class GeoIpTimeZoneSmoke
                 await RespondAsync(stream, "407 Proxy Authentication Required", "", "Proxy-Authenticate: Basic realm=\""+(authFixture?target:"fixture")+"\"\r\n"); return;
             }
             if (authFixture) AuthAccepted.AddOrUpdate(target,1,(_,count)=>count+1);
+            if (first.StartsWith("CONNECT ", StringComparison.Ordinal) && Volatile.Read(ref ConnectFailureStatus) is var refusal && refusal > 0)
+            { await RespondAsync(stream, refusal + " Proxy refusal", "private-provider-body"); return; }
             if (_certificate is not null && first.StartsWith("CONNECT ", StringComparison.Ordinal))
             {
                 await stream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray());

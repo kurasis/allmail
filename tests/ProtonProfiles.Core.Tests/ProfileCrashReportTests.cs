@@ -69,6 +69,7 @@ public sealed class ProfileCrashReportTests : IDisposable
             GeoIpEndpointStatus.HttpError, GeoIpEndpointStatus.NetworkError, 503)
             { Ipv6NetworkError = GeoIpDiscoveryFailure.ClassifyNetworkError("https://private.invalid/?token=secret"), Ipv6CorsFailure = true };
         var failure = ProfileCrashFailure.Startup(new GeoIpDiscoveryException(details));
+        Assert.Equal(ProfileCrashKind.ConnectionFailed, failure.Kind);
         var file = await new ProfileCrashReportStore(_paths).SaveAsync(Report() with { Failure = failure });
         using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file));
         var captured = json.RootElement.GetProperty("Failure").GetProperty("GeoIpDiscovery");
@@ -81,8 +82,31 @@ public sealed class ProfileCrashReportTests : IDisposable
         // Only these closed categories/numbers can be exported; the API accepts no URL/body/error text.
         Assert.Equal("Unknown", captured.GetProperty("Ipv6NetworkError").GetString());
         Assert.True(captured.GetProperty("Ipv6CorsFailure").GetBoolean());
-        Assert.Equal(10, captured.EnumerateObject().Count());
+        Assert.Equal(12, captured.EnumerateObject().Count());
         Assert.Null(ProfileCrashFailure.Startup(new IOException("https://private.invalid/?token=secret")).GeoIpDiscovery);
+    }
+
+    [Theory]
+    [InlineData(403)]
+    [InlineData(407)]
+    [InlineData(429)]
+    public async Task Proxy_refusal_is_a_connection_error_with_actionable_text_and_allowlisted_report(int status)
+    {
+        var error = new ProxyConnectionException(new(0, 0, false, new(true, null, GeoIpNetworkError.TunnelConnectionFailed, false)),
+            new(ProxyRelayStage.Tunnel, status));
+        var failure = ProfileCrashFailure.Startup(error);
+        Assert.Equal(ProfileCrashKind.ConnectionFailed, failure.Kind);
+        Assert.Equal(ProfileCrashReason.ConnectionUnavailable, failure.Reason);
+        var summary = ProfileCrashReport.Summary(failure);
+        Assert.Contains("HTTP " + status, summary);
+        Assert.Contains("трафика", summary);
+        Assert.DoesNotContain("WebView2", summary);
+        var file = await new ProfileCrashReportStore(_paths).SaveAsync(Report() with { Failure = failure });
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+        var captured = json.RootElement.GetProperty("Failure");
+        Assert.Equal(status, captured.GetProperty("ObservedProxyRelayFailure").GetProperty("HttpStatus").GetInt32());
+        Assert.Equal("ConnectionFailed", captured.GetProperty("Kind").GetString());
+        Assert.False(captured.GetProperty("ProxyConnection").GetProperty("NavigationSucceeded").GetBoolean());
     }
 
     [Theory]

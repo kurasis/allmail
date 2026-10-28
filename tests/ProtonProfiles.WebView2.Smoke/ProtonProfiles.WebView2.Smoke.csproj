@@ -26,6 +26,7 @@
     <Compile Include="../../src/ProtonProfiles.App/ViewModels/*.cs" Link="ViewModels/%(Filename)%(Extension)" />
     <Compile Include="../../src/ProtonProfiles.App/Browser/UserAgentHintsBootstrap.cs" Link="UserAgentHintsBootstrap.cs" />
     <Compile Include="../../src/ProtonProfiles.App/Browser/AutoTimeZoneBootstrap.cs" Link="AutoTimeZoneBootstrap.cs" />
+    <Compile Include="../../src/ProtonProfiles.App/Browser/StartupNetworkMonitor.cs" Link="StartupNetworkMonitor.cs" />
     <Compile Include="../../src/ProtonProfiles.App/Browser/ProxyStartupCheck.cs" Link="ProxyStartupCheck.cs" />
     <Compile Include="../../src/ProtonProfiles.App/MainWindow.Placement.cs" Link="MainWindow.Placement.cs" />
     <Compile Include="../../src/ProtonProfiles.App/Services/WindowsCredentialStore.cs" Link="WindowsCredentialStore.cs" />
