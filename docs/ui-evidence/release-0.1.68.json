@@ -1,0 +1,98 @@
+{
+  "tag": "v0.1.68",
+  "sourceCommit": "7729aa0772c8cd048d685b865a24cb33e78e1e0b",
+  "checkedBranchCommit": "c9f225aeb081fa081157e18e7759cebc76fca82b",
+  "pullRequest": "https://github.com/qenuternis2/allmail/pull/17",
+  "originalUserFailureReproduced": false,
+  "userConfirmedPersistentFailure": true,
+  "originalFailure": {
+    "version": "0.1.67",
+    "runtime": "156.0.4314.50",
+    "kind": "StartupFailed",
+    "hresult": "0x80131501",
+    "component": "AutoTimeZoneBootstrap.DiscoverAsync",
+    "uptime": "00:00:00.8905878",
+    "tabs": 0,
+    "userUiMessageConfirmsNoAddress": true
+  },
+  "change": "One bounded transient retry through same profile WebView2/proxy; typed per-family HTTP/network/CORS diagnostics. No direct fallback or system timezone fallback. Persistent user connection failure not established as fixed.",
+  "checks": {
+    "coreTests": 696,
+    "javascriptTests": 117,
+    "os": "Windows 11 ARM64 Workstation",
+    "application": "win-x64 emulation",
+    "webView2Runtime": "156.0.4314.50",
+    "nativeGeoIpRetryMarkers": 4,
+    "nativeCorsMetadata": "pass",
+    "directFixtureRequests": 0,
+    "dpi": {
+      "100": "DesktopScale",
+      "125": "DesktopScale",
+      "150": "SyntheticWM_DPICHANGED",
+      "200": "SyntheticWM_DPICHANGED"
+    }
+  },
+  "branchChecks": [
+    {
+      "event": "push",
+      "run": "https://github.com/qenuternis2/allmail/actions/runs/40691801754",
+      "conclusion": "success",
+      "directoryP95Ms": 112.99
+    },
+    {
+      "event": "pull_request",
+      "run": "https://github.com/qenuternis2/allmail/actions/runs/40691813003",
+      "conclusion": "success",
+      "directoryP95Ms": 108.28
+    }
+  ],
+  "releaseWorkflow": "https://github.com/qenuternis2/allmail/actions/runs/40694051590",
+  "mainCheck": {
+    "run": "https://github.com/qenuternis2/allmail/actions/runs/40694044779",
+    "conclusion": "failure",
+    "failedCheck": "ModernUiSmoke search/selection p95",
+    "actualMs": 234.2018,
+    "limitMs": 200,
+    "installer": "success",
+    "coreTests": "success",
+    "javascriptTests": "success",
+    "remainingNativeTests": "not executed after early failure",
+    "performanceCodeChanged": false,
+    "causeConfirmed": false,
+    "rerun": false
+  },
+  "releaseConclusion": "success",
+  "releaseDirectoryP95Ms": 108.78,
+  "assets": [
+    {
+      "name": "SecureBrowser-0.1.68-proxy-win-x64.zip",
+      "size": 70634903,
+      "sha256": "73b5979544f4b45ba8346dd40fe20057c537afbd0016abde299d401f9efcb224",
+      "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.68/SecureBrowser-0.1.68-proxy-win-x64.zip"
+    },
+    {
+      "name": "SecureBrowser-0.1.68-proxy-win-x64.zip.sha256",
+      "size": 106,
+      "sha256": "ea3a6427d47d533cbb08602dcc9129245c6e5e80542778ed6a75f65c5a679ac0",
+      "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.68/SecureBrowser-0.1.68-proxy-win-x64.zip.sha256"
+    },
+    {
+      "name": "SecureBrowser-0.1.68-setup-win-x64.exe",
+      "size": 51017099,
+      "sha256": "1516c50ad0e340d3f68363f8686d992ea37b94aa92144debf6fab2613f054d21",
+      "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.68/SecureBrowser-0.1.68-setup-win-x64.exe"
+    },
+    {
+      "name": "SecureBrowser-0.1.68-setup-win-x64.exe.sha256",
+      "size": 106,
+      "sha256": "bc16347ba0038a8df07aae7cb8cc6208321ef120a3c8a4a70b17a3a3b2293510",
+      "url": "https://github.com/qenuternis2/allmail/releases/download/v0.1.68/SecureBrowser-0.1.68-setup-win-x64.exe.sha256"
+    }
+  ],
+  "downloadVerification": "Authenticated official GitHub release assets API (private repository)",
+  "archiveCrc": "pass",
+  "githubDigests": "pass",
+  "sidecarSha256": "pass",
+  "installerSignature": "NotSigned",
+  "tagMoved": false
+}
