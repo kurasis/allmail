@@ -69,6 +69,19 @@ internal static class GeoIpTimeZoneSmoke
                 await ExpectDiscoveryFailureAsync("/always-unavailable", GeoIpDiscoveryReason.NoAddress, 2, GeoIpEndpointStatus.HttpError, 503);
                 await ExpectDiscoveryFailureAsync("/forbidden", GeoIpDiscoveryReason.NoAddress, 1, GeoIpEndpointStatus.HttpError, 403);
                 await ExpectDiscoveryFailureAsync("/private-ip", GeoIpDiscoveryReason.InvalidResponse, 1, GeoIpEndpointStatus.Unknown, null);
+                try
+                {
+                    await AutoTimeZoneBootstrap.DiscoverAsync(core,
+                        ipv4Url: $"http://geoip-egress.invalid:{direct.Port}/cors-v4", ipv6Url: $"http://geoip-egress.invalid:{direct.Port}/cors-v6");
+                    throw new InvalidOperationException("CORS-denied discovery succeeded.");
+                }
+                catch (GeoIpDiscoveryException e)
+                {
+                    if (e.Failure.Ipv4Status != GeoIpEndpointStatus.NetworkError || e.Failure.Ipv6Status != GeoIpEndpointStatus.NetworkError
+                        || !e.Failure.Ipv4CorsFailure || !e.Failure.Ipv6CorsFailure
+                        || ProfileCrashFailure.Startup(e).GeoIpDiscovery != e.Failure)
+                        throw new InvalidOperationException("Real CORS failure was not captured in report metadata: " + e.Failure);
+                }
                 using (var cancel = new CancellationTokenSource())
                 {
                     // Cancel during the retry delay, after the first failed pair has really completed.
@@ -84,7 +97,7 @@ internal static class GeoIpTimeZoneSmoke
                         throw new InvalidOperationException("Cancelled discovery issued a retry.");
                 }
                 if (direct.Requests != 0 || core.Source != "about:blank") throw new InvalidOperationException("Discovery bypassed proxy or navigated.");
-                Console.WriteLine("PASS: GeoIP bounded retry; first-pair 503 recovers; permanent 503 stops after two pairs; 403/private IP fail closed; cancellation prevents retry; same proxy and blank controller.");
+                Console.WriteLine("PASS: GeoIP bounded retry; first-pair 503 recovers; permanent 503 stops after two pairs; 403/private IP fail closed; real CORS denial captured in report metadata; cancellation prevents retry; same proxy and blank controller.");
 
                 async Task ExpectDiscoveryFailureAsync(string path, GeoIpDiscoveryReason reason, int attempts, GeoIpEndpointStatus status, int? code)
                 {
@@ -213,6 +226,7 @@ internal static class GeoIpTimeZoneSmoke
             { await RespondAsync(stream, "503 Unavailable", ""); return; }
             if (path == "/forbidden") { await RespondAsync(stream, "403 Forbidden", ""); return; }
             if (path == "/private-ip") { await RespondAsync(stream, "200 OK", "{\"ip\":\"127.0.0.1\"}"); return; }
+            if (path is "/cors-v4" or "/cors-v6") { await RespondAsync(stream, "200 OK", "{\"ip\":\"81.2.69.160\"}", origin: "https://different-origin.invalid"); return; }
             if (_html) { await RespondAsync(stream,"200 OK","<!doctype html><title>A18 fixture</title><body>Local browser UI fixture</body>",contentType:"text/html"); return; }
             var ip = first.Contains("/v6") ? "2001:218::" : "81.2.69.160";
             await RespondAsync(stream, "200 OK", JsonSerializer.Serialize(new { ip }));
