@@ -11,6 +11,7 @@ using System.Windows;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using ProtonProfiles.App.Browser;
+using ProtonProfiles.Core.Diagnostics;
 using ProtonProfiles.Core.Model;
 using ProtonProfiles.Core.Network;
 using ProtonProfiles.Core.Privacy;
@@ -59,6 +60,59 @@ internal static class GeoIpTimeZoneSmoke
                 if (dual.Length != 2) throw new InvalidOperationException("IPv6 egress was not observed.");
                 try { database.Resolve(dual); throw new InvalidOperationException("Conflicting IPv4/IPv6 zones accepted."); }
                 catch (InvalidDataException) { }
+                var recovered = await AutoTimeZoneBootstrap.DiscoverAsync(core,
+                    ipv4Url: $"http://geoip-egress.invalid:{direct.Port}/retry-v4",
+                    ipv6Url: $"http://geoip-egress.invalid:{direct.Port}/retry-v6");
+                if (recovered.Length != 1 || database.Resolve(recovered).TimeZoneId != "Europe/London"
+                    || proxy.Paths.GetValueOrDefault("/retry-v4") != 2 || proxy.Paths.GetValueOrDefault("/retry-v6") != 2)
+                    throw new InvalidOperationException("Transient discovery did not recover exactly once through the proxy.");
+                await ExpectDiscoveryFailureAsync("/always-unavailable", GeoIpDiscoveryReason.NoAddress, 2, GeoIpEndpointStatus.HttpError, 503);
+                await ExpectDiscoveryFailureAsync("/forbidden", GeoIpDiscoveryReason.NoAddress, 1, GeoIpEndpointStatus.HttpError, 403);
+                await ExpectDiscoveryFailureAsync("/private-ip", GeoIpDiscoveryReason.InvalidResponse, 1, GeoIpEndpointStatus.Unknown, null);
+                try
+                {
+                    await AutoTimeZoneBootstrap.DiscoverAsync(core,
+                        ipv4Url: $"http://geoip-egress.invalid:{direct.Port}/cors-v4", ipv6Url: $"http://geoip-egress.invalid:{direct.Port}/cors-v6");
+                    throw new InvalidOperationException("CORS-denied discovery succeeded.");
+                }
+                catch (GeoIpDiscoveryException e)
+                {
+                    if (e.Failure.Ipv4Status != GeoIpEndpointStatus.NetworkError || e.Failure.Ipv6Status != GeoIpEndpointStatus.NetworkError
+                        || !e.Failure.Ipv4CorsFailure || !e.Failure.Ipv6CorsFailure
+                        || ProfileCrashFailure.Startup(e).GeoIpDiscovery != e.Failure)
+                        throw new InvalidOperationException("Real CORS failure was not captured in report metadata: " + e.Failure);
+                }
+                using (var cancel = new CancellationTokenSource())
+                {
+                    // Cancel during the retry delay, after the first failed pair has really completed.
+                    var evaluation = AutoTimeZoneBootstrap.DiscoverAsync(core, cancel.Token,
+                        $"http://geoip-egress.invalid:{direct.Port}/cancel-v4", $"http://geoip-egress.invalid:{direct.Port}/cancel-v6");
+                    while (proxy.Paths.GetValueOrDefault("/cancel-v4") == 0 || proxy.Paths.GetValueOrDefault("/cancel-v6") == 0)
+                        await Task.Delay(10);
+                    await Task.Delay(100);
+                    cancel.Cancel();
+                    try { await evaluation; throw new InvalidOperationException("Cancelled discovery succeeded."); }
+                    catch (OperationCanceledException) { }
+                    if (proxy.Paths.GetValueOrDefault("/cancel-v4") != 1 || proxy.Paths.GetValueOrDefault("/cancel-v6") != 1)
+                        throw new InvalidOperationException("Cancelled discovery issued a retry.");
+                }
+                if (direct.Requests != 0 || core.Source != "about:blank") throw new InvalidOperationException("Discovery bypassed proxy or navigated.");
+                Console.WriteLine("PASS: GeoIP bounded retry; first-pair 503 recovers; permanent 503 stops after two pairs; 403/private IP fail closed; real CORS denial captured in report metadata; cancellation prevents retry; same proxy and blank controller.");
+
+                async Task ExpectDiscoveryFailureAsync(string path, GeoIpDiscoveryReason reason, int attempts, GeoIpEndpointStatus status, int? code)
+                {
+                    try
+                    {
+                        await AutoTimeZoneBootstrap.DiscoverAsync(core,
+                            ipv4Url: $"http://geoip-egress.invalid:{direct.Port}{path}", ipv6Url: $"http://geoip-egress.invalid:{direct.Port}{path}");
+                        throw new InvalidOperationException("Invalid discovery was accepted: " + path);
+                    }
+                    catch (GeoIpDiscoveryException e)
+                    {
+                        if (e.Failure.Reason != reason || e.Failure.Attempts != attempts || e.Failure.Ipv4Status != status || e.Failure.Ipv4HttpStatus != code)
+                            throw new InvalidOperationException("Discovery diagnostics mismatch: " + e.Failure);
+                    }
+                }
                 // Resolution is frozen before the real privacy bootstrap, which receives the effective zone exactly once.
                 string? failure = null;
                 var config = new ProfileConfig { Id = Guid.NewGuid(), DisplayName = "geoip", GraphicsPolicy = policy, BrowserTimeZoneId = resolution.TimeZoneId };
@@ -83,7 +137,7 @@ internal static class GeoIpTimeZoneSmoke
                 // No destination navigation is permitted if discovery fails. Never retry using a direct HttpClient.
                 proxy.Stop();
                 try { await AutoTimeZoneBootstrap.DiscoverAsync(core, ipv4Url: v4, ipv6Url: v6); throw new InvalidOperationException("Stopped proxy discovery succeeded."); }
-                catch (InvalidDataException) { }
+                catch (GeoIpDiscoveryException e) when (e.Failure.Reason == GeoIpDiscoveryReason.NoAddress && e.Failure.Attempts == 2) { }
                 if (direct.Requests != 0 || core.Source != "about:blank") throw new InvalidOperationException("Discovery fell back to a direct destination.");
                 Console.WriteLine((legacy ? "PASS: Legacy GeoIP auto timezone " : "PASS: GeoIP auto timezone ") + policy + (legacy ? "; real Legacy DAT/GZIP reader and offline GeoTimeZone Europe/London;" : "; real City MMDB offline Europe/London;") + " same-controller proxy Basic auth; IPv4/IPv6 and unavailable IPv6; conflicting zones blocked; Origin null, no Referer/internal origin; native winter/summer timezone; stopped proxy blocks startup, direct receivers zero.");
             }
@@ -106,6 +160,7 @@ internal static class GeoIpTimeZoneSmoke
         public ConcurrentBag<string> Headers { get; } = [];
         public ConcurrentDictionary<string,int> AuthChallenges { get; } = new();
         public ConcurrentDictionary<string,int> AuthAccepted { get; } = new();
+        public ConcurrentDictionary<string,int> Paths { get; } = new();
         public IpServer(bool proxy, bool https = false, bool html = false)
         {
             if (https)
@@ -165,6 +220,13 @@ internal static class GeoIpTimeZoneSmoke
                 return;
             }
             if (first.Contains("/unavailable-v6")) { await RespondAsync(stream, "503 Unavailable", ""); return; }
+            var path = Uri.TryCreate(target, UriKind.Absolute, out var uri) ? uri.AbsolutePath : target;
+            var count = Paths.AddOrUpdate(path, 1, (_, value) => value + 1);
+            if (path is "/always-unavailable" or "/retry-v6" or "/cancel-v4" or "/cancel-v6" || path == "/retry-v4" && count == 1)
+            { await RespondAsync(stream, "503 Unavailable", ""); return; }
+            if (path == "/forbidden") { await RespondAsync(stream, "403 Forbidden", ""); return; }
+            if (path == "/private-ip") { await RespondAsync(stream, "200 OK", "{\"ip\":\"127.0.0.1\"}"); return; }
+            if (path is "/cors-v4" or "/cors-v6") { await RespondAsync(stream, "200 OK", "{\"ip\":\"81.2.69.160\"}", origin: "https://different-origin.invalid"); return; }
             if (_html) { await RespondAsync(stream,"200 OK","<!doctype html><title>A18 fixture</title><body>Local browser UI fixture</body>",contentType:"text/html"); return; }
             var ip = first.Contains("/v6") ? "2001:218::" : "81.2.69.160";
             await RespondAsync(stream, "200 OK", JsonSerializer.Serialize(new { ip }));

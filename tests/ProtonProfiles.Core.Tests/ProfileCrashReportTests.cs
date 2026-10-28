@@ -63,6 +63,41 @@ public sealed class ProfileCrashReportTests : IDisposable
     }
 
     [Fact]
+    public async Task Geoip_startup_report_keeps_typed_statuses_without_response_or_proxy_data()
+    {
+        var details = new GeoIpDiscoveryFailure(GeoIpDiscoveryReason.NoAddress, 2,
+            GeoIpEndpointStatus.HttpError, GeoIpEndpointStatus.NetworkError, 503)
+            { Ipv6NetworkError = GeoIpDiscoveryFailure.ClassifyNetworkError("https://private.invalid/?token=secret"), Ipv6CorsFailure = true };
+        var failure = ProfileCrashFailure.Startup(new GeoIpDiscoveryException(details));
+        var file = await new ProfileCrashReportStore(_paths).SaveAsync(Report() with { Failure = failure });
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+        var captured = json.RootElement.GetProperty("Failure").GetProperty("GeoIpDiscovery");
+        Assert.Equal("NoAddress", captured.GetProperty("Reason").GetString());
+        Assert.Equal(2, captured.GetProperty("Attempts").GetInt32());
+        Assert.Equal("HttpError", captured.GetProperty("Ipv4Status").GetString());
+        Assert.Equal("NetworkError", captured.GetProperty("Ipv6Status").GetString());
+        Assert.Equal(503, captured.GetProperty("Ipv4HttpStatus").GetInt32());
+        Assert.Equal(JsonValueKind.Null, captured.GetProperty("Ipv6HttpStatus").ValueKind);
+        // Only these closed categories/numbers can be exported; the API accepts no URL/body/error text.
+        Assert.Equal("Unknown", captured.GetProperty("Ipv6NetworkError").GetString());
+        Assert.True(captured.GetProperty("Ipv6CorsFailure").GetBoolean());
+        Assert.Equal(10, captured.EnumerateObject().Count());
+        Assert.Null(ProfileCrashFailure.Startup(new IOException("https://private.invalid/?token=secret")).GeoIpDiscovery);
+    }
+
+    [Theory]
+    [InlineData("net::ERR_PROXY_CONNECTION_FAILED", GeoIpNetworkError.ProxyConnectionFailed)]
+    [InlineData("net::ERR_INVALID_AUTH_CREDENTIALS", GeoIpNetworkError.ProxyAuthenticationFailed)]
+    [InlineData("net::ERR_TUNNEL_CONNECTION_FAILED", GeoIpNetworkError.TunnelConnectionFailed)]
+    [InlineData("net::ERR_CERT_AUTHORITY_INVALID", GeoIpNetworkError.CertificateError)]
+    [InlineData("net::ERR_NAME_NOT_RESOLVED", GeoIpNetworkError.DnsFailed)]
+    [InlineData("net::ERR_CONNECTION_RESET", GeoIpNetworkError.ConnectionReset)]
+    [InlineData(null, GeoIpNetworkError.Unknown)]
+    [InlineData("net::ERR_FAILED https://private.invalid/?token=secret", GeoIpNetworkError.Unknown)]
+    public void Geoip_network_error_is_an_allowlisted_category(string? text, GeoIpNetworkError expected) =>
+        Assert.Equal(expected, GeoIpDiscoveryFailure.ClassifyNetworkError(text));
+
+    [Fact]
     public async Task Protection_and_startup_reports_keep_hresult_and_component_but_not_exception_text()
     {
         var error = new System.Runtime.InteropServices.COMException(
