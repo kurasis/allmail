@@ -100,7 +100,7 @@ internal static class ProfileCrashSmoke
                     "real renderer failure and generation captured");
                 CloseDialogs(); core.Reload(); await Loaded(Session());
             }
-            Require(await engine.OpenTabAsync(Session()) is not null, "second tab before browser crash");
+            Require(await engine.OpenTabAsync(Session(), profile.TestStartUrl!) is not null, "second tab before browser crash");
             await KillBrowser(); await WaitNotice(3, true);
             Require(notices[^1].Failure.Kind == ProfileCrashKind.BrowserProcessExited, "browser exit classified");
             CloseDialogs(); await Open();
