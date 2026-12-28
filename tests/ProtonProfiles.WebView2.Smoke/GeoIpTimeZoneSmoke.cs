@@ -119,7 +119,7 @@ internal static class GeoIpTimeZoneSmoke
                 var dual = await AutoTimeZoneBootstrap.DiscoverAsync(core, ipv4Url: v4, ipv6Url: $"http://geoip-egress.invalid:{direct.Port}/v6");
                 if (dual.Length != 2) throw new InvalidOperationException("IPv6 egress was not observed.");
                 try { database.Resolve(dual); throw new InvalidOperationException("Conflicting IPv4/IPv6 zones accepted."); }
-                catch (InvalidDataException) { }
+                catch (GeoIpResolutionException e) when (e.Failure.Reason == GeoIpResolutionReason.ConflictingAddressFamilies) { }
                 var recovered = await AutoTimeZoneBootstrap.DiscoverAsync(core,
                     ipv4Url: $"http://geoip-egress.invalid:{direct.Port}/retry-v4",
                     ipv6Url: $"http://geoip-egress.invalid:{direct.Port}/retry-v6");
@@ -176,7 +176,7 @@ internal static class GeoIpTimeZoneSmoke
                 // Resolution is frozen before the real privacy bootstrap, which receives the effective zone exactly once.
                 string? failure = null;
                 var config = new ProfileConfig { Id = Guid.NewGuid(), DisplayName = "geoip", GraphicsPolicy = policy, BrowserTimeZoneId = resolution.TimeZoneId };
-                await UserAgentHintsBootstrap.ApplyAsync(core, config, onFailure: reason => { failure = reason; return Task.CompletedTask; });
+                await UserAgentHintsBootstrap.ApplyAsync(core, config, onFailure: (reason, _, _) => { failure = reason; return Task.CompletedTask; });
                 if (await core.ExecuteScriptAsync(BrowserTimeZone.VerificationScript(resolution.TimeZoneId)) != "true" || failure is not null)
                     throw new InvalidOperationException("Resolved GeoIP zone not applied natively: " + failure);
                 foreach (var host in new[] { "allmail-smoke.test", "allmail-frame.test" })

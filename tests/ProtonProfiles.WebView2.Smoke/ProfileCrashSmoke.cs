@@ -100,7 +100,7 @@ internal static class ProfileCrashSmoke
                     "real renderer failure and generation captured");
                 CloseDialogs(); core.Reload(); await Loaded(Session());
             }
-            Require(await engine.OpenTabAsync(Session()) is not null, "second tab before browser crash");
+            Require(await engine.OpenTabAsync(Session(), profile.TestStartUrl!) is not null, "second tab before browser crash");
             await KillBrowser(); await WaitNotice(3, true);
             Require(notices[^1].Failure.Kind == ProfileCrashKind.BrowserProcessExited, "browser exit classified");
             CloseDialogs(); await Open();
@@ -143,7 +143,8 @@ internal static class ProfileCrashSmoke
             var genericStop = (Func<string, Task>)typeof(ClientHintsRequests).GetField("_onFailure", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(genericFailure)!;
             await genericStop("privacy guard failure without managed exception");
             await WaitNotice(8, true);
-            Require(notices[^1].Failure is { Kind: ProfileCrashKind.ProtectionFailed, Area: ProfileFailureArea.PrivacyProtection, HResult: null }, "generic protection stop has report without fabricated error code");
+            Require(notices[^1].Failure is { Kind: ProfileCrashKind.ProtectionFailed, Area: ProfileFailureArea.PrivacyProtection, HResult: null,
+                PrivacyProtection.Trigger: PrivacyProtectionTrigger.ClientHintsFiltering }, "generic protection stop has report with trigger and without fabricated error code");
             CloseDialogs();
             foreach (var file in Directory.GetFiles(store.DirectoryPath, "*.json"))
             {

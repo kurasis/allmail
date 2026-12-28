@@ -13,13 +13,24 @@ using ProtonProfiles.Core.Storage;
 
 namespace ProtonProfiles.App.Browser;
 
-/// <summary>One environment generation: profile tabs, auxiliary windows and the retained exit signal.</summary>
+/// <summary>One environment generation: live and deferred profile tabs, auxiliary windows and the retained exit signal.</summary>
 public sealed class WebView2Session : IBrowserSession
 {
+    internal sealed class TabSlot(Guid id, string address, WebView2? view = null)
+    {
+        public Guid Id { get; } = id;
+        public WebView2? View { get; set; } = view;
+        public string Address { get; set; } = address;
+        public bool Ready { get; set; }
+        public bool ExcludeFromSave { get; set; }
+        public Task<WebView2?>? Activation { get; set; }
+        public bool IsDeferred => View is null;
+    }
+
     private readonly CoreWebView2Environment _environment;
     private readonly IBrowserViewHost _host;
     private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly List<WebView2> _views = [];
+    private readonly List<TabSlot> _tabs = [];
     private readonly Dictionary<WebView2, List<BrowserDownloadTracker>> _downloads = [];
     private readonly Dictionary<WebView2, BrowserDownloadIdentity> _downloadIdentities = [];
     private readonly Dictionary<WebView2, Dictionary<Guid, Task<string?>>> _downloadChoices = [];
@@ -35,8 +46,7 @@ public sealed class WebView2Session : IBrowserSession
     internal int DownloadIdentityCount => _downloadIdentities.Values.Sum(identity => identity.RememberedCount);
     internal int DownloadChoiceCount => _downloadChoices.Values.Sum(choices => choices.Count);
     private bool _closing;
-    private readonly HashSet<WebView2> _readyViews = [];
-    private readonly Dictionary<WebView2, string> _tabAddresses = [];
+    private int _lastTabCount;
     internal AuthenticatedProxyRelay? ProxyRelay { get; set; }
     internal BrowserTabsStore? TabsStore { get; set; }
     internal bool StartupCompleted { get; set; }
@@ -56,8 +66,11 @@ public sealed class WebView2Session : IBrowserSession
     public Task ProcessExited => _exited.Task;
     public int? BrowserProcessId { get; internal set; }
     public string? RuntimeVersion { get; internal set; }
+    public string? FailureReason { get; internal set; }
     public WebView2? MainView => _host.ActiveView(Context);
-    public IReadOnlyList<WebView2> Views => _views.ToArray();
+    public IReadOnlyList<WebView2> Views => _tabs.Where(t => t.View is not null).Select(t => t.View!).ToArray();
+    public int TabCount => _tabs.Count;
+    internal int ReportTabCount => _tabs.Count > 0 ? _tabs.Count : _lastTabCount;
     public CoreWebView2BrowserProcessExitKind? ExitKind { get; private set; }
 
     /// <summary>Connections of every view of this generation, for the user's local diagnostics window.</summary>
@@ -127,7 +140,41 @@ public sealed class WebView2Session : IBrowserSession
         Enum.TryParse<ProfileCrashReason>(e.Reason.ToString(), out var reason) ? reason : ProfileCrashReason.Unknown,
         e.ExitCode, e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited ? ProfileCrashSource.BrowserEnvironment : source));
 
-    internal void SetMainView(WebView2 view) => _views.Add(view);
+    internal TabSlot? FindSlot(Guid tabId) => _tabs.FirstOrDefault(t => t.Id == tabId);
+    internal TabSlot? FindSlot(WebView2 view) => _tabs.FirstOrDefault(t => ReferenceEquals(t.View, view));
+    internal IReadOnlyList<Guid> TabIds => _tabs.Select(t => t.Id).ToArray();
+
+    internal void SetMainView(Guid tabId, WebView2 view, string initialAddress)
+    {
+        _tabs.Add(new TabSlot(tabId, initialAddress, view));
+        _lastTabCount = _tabs.Count;
+    }
+
+    /// <summary>Populates unloaded tabs before and after the already-started active tab in one batch.</summary>
+    internal void RestoreDeferredTabs(BrowserTabsSnapshot snapshot, Guid activeTabId)
+    {
+        if (_closing || snapshot.Addresses.Length <= 1) return;
+        var activeSlot = FindSlot(activeTabId);
+        if (activeSlot is null) return;
+        var activeIndex = Math.Clamp(snapshot.ActiveIndex, 0, snapshot.Addresses.Length - 1);
+        var before = new List<(Guid Id, string Address)>(activeIndex);
+        var after = new List<(Guid Id, string Address)>(snapshot.Addresses.Length - activeIndex - 1);
+        var beforeSlots = new List<TabSlot>(activeIndex);
+        var afterSlots = new List<TabSlot>(snapshot.Addresses.Length - activeIndex - 1);
+        for (var i = 0; i < snapshot.Addresses.Length; i++)
+        {
+            if (i == activeIndex) continue;
+            var slot = new TabSlot(Guid.NewGuid(), snapshot.Addresses[i]);
+            if (i < activeIndex) { beforeSlots.Add(slot); before.Add((slot.Id, slot.Address)); }
+            else { afterSlots.Add(slot); after.Add((slot.Id, slot.Address)); }
+        }
+        var currentActivePosition = _tabs.IndexOf(activeSlot);
+        if (beforeSlots.Count > 0) _tabs.InsertRange(currentActivePosition, beforeSlots);
+        if (afterSlots.Count > 0) _tabs.InsertRange(_tabs.IndexOf(activeSlot) + 1, afterSlots);
+        _lastTabCount = _tabs.Count;
+        _host.AttachDeferred(Context, before, after);
+    }
+
     internal void RegisterController(WebView2 view)
     {
         var core = view.CoreWebView2;
@@ -139,14 +186,17 @@ public sealed class WebView2Session : IBrowserSession
         core.SourceChanged += (_, _) => RememberAddress(view, core.Source);
         core.NavigationStarting += (_, e) => { if (!e.Cancel) RememberAddress(view, e.Uri); };
     }
+
     private void RememberAddress(WebView2 view, string? address)
     {
-        if (!_closing && _readyViews.Contains(view) && address is not null
-            && BrowserTabsSnapshot.Create([address], 0).Addresses is [var normalized]) _tabAddresses[view] = normalized;
+        if (_closing || address is null || FindSlot(view) is not { Ready: true } slot) return;
+        if (BrowserTabsSnapshot.Create([address], 0).Addresses is [var normalized]) slot.Address = normalized;
     }
+
     internal WebView2? FindView(CoreWebView2 core) => _controllers.GetValueOrDefault(core);
-    internal bool ContainsView(WebView2 view) => _views.Contains(view);
+    internal bool ContainsView(WebView2 view) => FindSlot(view) is not null;
     internal bool OwnsDownloadView(WebView2 view) => ContainsView(view) || _backgroundViews.Contains(view);
+
     internal bool OpenDownloadDetails(Guid? downloadId = null)
     {
         if (_closing || MainView is not { IsVisible: true } active || !ContainsView(active)) return false;
@@ -168,10 +218,11 @@ public sealed class WebView2Session : IBrowserSession
             _downloadWindow.Opacity = 1;
             _downloadWindow.Activate();
         }
-        else _host.SelectTab(Context, view);
+        else if (FindSlot(view) is { } slot) _host.SelectTab(Context, slot.Id);
         core.OpenDefaultDownloadDialog();
         return true;
     }
+
     private bool HasDownloads(WebView2 view) => _pendingDownloads.GetValueOrDefault(view) > 0
         || _downloads.TryGetValue(view, out var downloads) && downloads.Count > 0;
     internal void BeginDownload(WebView2 view) => _pendingDownloads[view] = _pendingDownloads.GetValueOrDefault(view) + 1;
@@ -182,6 +233,7 @@ public sealed class WebView2Session : IBrowserSession
         TrimDownloadBookkeeping(view);
         ReleaseDownloadViewLater(view);
     }
+
     private void TrimDownloadBookkeeping(WebView2 view)
     {
         // A duplicate native retry may still be awaiting the same save choice.
@@ -192,6 +244,7 @@ public sealed class WebView2Session : IBrowserSession
             foreach (var id in choices.Keys.Where(id => !Active(id)).ToArray()) choices.Remove(id);
         if (_downloadIdentities.TryGetValue(view, out var identity)) identity.RetainActive(Active);
     }
+
     private void ReleaseDownloadViewLater(WebView2 view)
     {
         // Native completion callbacks/deferrals must return before disposing their controller.
@@ -200,14 +253,13 @@ public sealed class WebView2Session : IBrowserSession
             if (_backgroundViews.Contains(view) && !HasDownloads(view)) DisposeView(view);
         }), DispatcherPriority.Background);
     }
+
     internal void TabReady(WebView2 view)
     {
-        if (!_closing && ContainsView(view))
-        {
-            _readyViews.Add(view);
-            RememberAddress(view, view.CoreWebView2.Source);
-            _host.TabReady(Context, view);
-        }
+        if (_closing || FindSlot(view) is not { } slot) return;
+        slot.Ready = true;
+        if (slot.Address == "about:blank") RememberAddress(view, view.CoreWebView2.Source);
+        _host.TabReady(Context, view);
     }
 
     /// <summary>
@@ -225,10 +277,11 @@ public sealed class WebView2Session : IBrowserSession
         {
             if (!_closing && Request is { } request && request.IsCurrentGeneration(Context))
             {
+                FailureReason = "Контроллер защиты разрешений закрыт; профиль остановлен.";
                 if (TryBeginControlledFailureReport())
                     ReportCrash(ProfileCrashFailure.Protection(ProfileFailureArea.PermissionGuard));
                 await CloseAsync();
-                await _host.StopProfileAsync(Context, "Контроллер защиты разрешений закрыт; профиль остановлен.");
+                await _host.StopProfileAsync(Context, FailureReason);
             }
         }
         window.Closed += (_, _) =>
@@ -267,13 +320,27 @@ public sealed class WebView2Session : IBrowserSession
         return BrowserHardwarePermissions.ApplyAsync(core, config, diagnostic);
     }
 
-    /// <summary>Creates an unnavigated child bound to the same environment and browser profile (S18).</summary>
-    internal async Task<WebView2?> CreateTabViewAsync(CoreWebView2ControllerOptions controllerOptions)
+    /// <summary>Creates an unnavigated child or binds one to a deferred tab in the same environment and profile (S18).</summary>
+    internal async Task<WebView2?> CreateTabViewAsync(CoreWebView2ControllerOptions controllerOptions, Guid? existingTabId = null, string initialAddress = "about:blank")
     {
         if (_closing) return null;
         var view = new WebView2 { Visibility = Visibility.Hidden };
-        _views.Add(view);
-        _host.Attach(Context, view);
+        TabSlot slot;
+        if (existingTabId is { } deferredId)
+        {
+            var found = FindSlot(deferredId);
+            if (found is null || found.View is not null) { view.Dispose(); return null; }
+            slot = found;
+            slot.View = view;
+            _host.BindDeferred(Context, slot.Id, view);
+        }
+        else
+        {
+            slot = new TabSlot(Guid.NewGuid(), initialAddress, view);
+            _tabs.Add(slot);
+            _lastTabCount = _tabs.Count;
+            _host.Attach(Context, slot.Id, view);
+        }
         try { await view.EnsureCoreWebView2Async(_environment, controllerOptions); }
         catch { RemoveView(view); throw; }
         if (_closing || !ContainsView(view)) { RemoveView(view); return null; }
@@ -305,15 +372,17 @@ public sealed class WebView2Session : IBrowserSession
         var identity = new BrowserDownloadIdentity(core);
         try { await identity.EnableAsync(); }
         catch { identity.Dispose(); throw; }
-        if (_closing || !_views.Contains(view)) { identity.Dispose(); return; }
+        if (_closing || !ContainsView(view)) { identity.Dispose(); return; }
         _downloadIdentities.Add(view, identity);
     }
+
     internal BrowserDownloadTracker? FindResumingDownload(WebView2 view, Guid? id) =>
         id is not null && _downloads.TryGetValue(view, out var downloads) ? downloads.LastOrDefault(d => d.DownloadId == id) : null;
     internal long? CompletedDownloadBytes(WebView2 view, Guid? id) => id is not null && _downloadIdentities.TryGetValue(view, out var identity)
         ? identity.CompletedBytes(id.Value) : null;
     internal Task<Guid?> IdentifyDownloadAsync(WebView2 view, string uri) => _downloadIdentities.TryGetValue(view, out var identity)
         ? identity.TakeAsync(uri, id => FindResumingDownload(view, id) is not null || _downloadChoices.TryGetValue(view, out var choices) && choices.ContainsKey(id)) : Task.FromResult<Guid?>(null);
+
     internal Task<string?> ChooseDownloadPathAsync(WebView2 view, Guid? id, Func<Task<string?>> choose)
     {
         if (id is null) return choose();
@@ -323,18 +392,23 @@ public sealed class WebView2Session : IBrowserSession
         async Task Resolve() { try { result.TrySetResult(await choose()); } catch (Exception e) { result.TrySetException(e); } }
         _ = Resolve(); return result.Task;
     }
+
     internal void DownloadStarted(WebView2 view) => RememberAddress(view, view.CoreWebView2.Source);
 
     internal void RemoveView(WebView2 view)
     {
-        if (!_views.Remove(view)) return;
-        _readyViews.Remove(view);
-        _tabAddresses.Remove(view);
+        var slot = FindSlot(view);
+        if (slot is null)
+        {
+            DisposeView(view);
+            return;
+        }
+        _tabs.Remove(slot);
         if (!_closing && HasDownloads(view))
         {
             // The native download belongs to this profile, even after its tab disappears.
             _backgroundViews.Add(view);
-            _host.Detach(Context, view);
+            _host.Detach(Context, slot.Id, view);
             if (_downloadWindow is null)
             {
                 _downloadWindow = new Window { Title = "SecureBrowser", Width = 1, Height = 1,
@@ -363,7 +437,14 @@ public sealed class WebView2Session : IBrowserSession
             return;
         }
         DisposeView(view);
-        _host.Detach(Context, view);
+        _host.Detach(Context, slot.Id, view);
+    }
+
+    private void RemoveSlot(TabSlot slot)
+    {
+        if (slot.View is { } view) { RemoveView(view); return; }
+        if (!_tabs.Remove(slot)) return;
+        _host.Detach(Context, slot.Id, null);
     }
 
     private void DisposeView(WebView2 view)
@@ -389,33 +470,37 @@ public sealed class WebView2Session : IBrowserSession
         }
     }
 
-    public bool MoveTab(WebView2 view, int index)
+    public bool MoveTab(Guid tabId, int index)
     {
-        if (_closing || !_readyViews.Contains(view) || index < 0 || index >= _views.Count) return false;
-        var oldIndex = _views.IndexOf(view);
+        if (_closing || index < 0 || index >= _tabs.Count) return false;
+        var oldIndex = _tabs.FindIndex(t => t.Id == tabId);
         if (oldIndex < 0) return false;
-        _views.RemoveAt(oldIndex);
-        _views.Insert(index, view);
+        var slot = _tabs[oldIndex];
+        if (!slot.Ready && !slot.IsDeferred) return false;
+        _tabs.RemoveAt(oldIndex);
+        _tabs.Insert(index, slot);
         return true;
     }
 
-    public async Task CloseTabAsync(WebView2 view)
+    public Task CloseTabAsync(WebView2 view) => FindSlot(view) is { } slot ? CloseTabAsync(slot.Id) : Task.CompletedTask;
+
+    public async Task CloseTabAsync(Guid tabId)
     {
-        if (_closing || !ContainsView(view)) return;
-        if (_views.Count == 1 && _views.Concat(_backgroundViews).Any(HasDownloads))
+        if (_closing || FindSlot(tabId) is not { } slot) return;
+        if (_tabs.Count == 1 && Views.Concat(_backgroundViews).Any(HasDownloads))
         {
             // Keep the profile, proxy and downloads alive when the last visible tab closes.
             if (CreateEmptyTabAsync is null || await CreateEmptyTabAsync() is null) return;
-            if (_closing || !ContainsView(view)) return;
-            RemoveView(view);
+            if (_closing || !_tabs.Contains(slot)) return;
+            RemoveSlot(slot);
         }
-        else if (_views.Count == 1)
+        else if (_tabs.Count == 1)
         {
             // Explicitly closing the last tab must not resurrect it on the next profile launch.
-            _readyViews.Remove(view);
+            slot.ExcludeFromSave = true;
             await _host.StopProfileAsync(Context, "Закрыта последняя вкладка профиля.");
         }
-        else RemoveView(view);
+        else RemoveSlot(slot);
     }
 
     /// <summary>A window holding extra controllers of this environment (diagnostics); closed before the environment shuts down.</summary>
@@ -430,11 +515,14 @@ public sealed class WebView2Session : IBrowserSession
     {
         if (_closing) return Task.CompletedTask;
         _closing = true;
+        _lastTabCount = _tabs.Count;
         if (StartupCompleted && TabsStore is not null)
         {
-            var views = _views.Where(_readyViews.Contains).ToArray();
-            var addresses = views.Select(view => _tabAddresses.GetValueOrDefault(view, "about:blank"));
-            try { TabsStore.Save(Context.ProfileId, BrowserTabsSnapshot.Create(addresses, MainView is { } active ? Array.IndexOf(views, active) : 0)); }
+            var saveable = _tabs.Where(t => !t.ExcludeFromSave && (t.Ready || t.IsDeferred)).ToArray();
+            var activeId = _host.ActiveTabId(Context);
+            var activeIndex = activeId is { } id ? Array.FindIndex(saveable, t => t.Id == id) : 0;
+            if (activeIndex < 0) activeIndex = 0;
+            try { TabsStore.Save(Context.ProfileId, BrowserTabsSnapshot.Create(saveable.Select(t => t.Address), activeIndex)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             { _host.ReportProblem(Context, "Не удалось сохранить вкладки; предыдущий список сохранён: " + e.Message); }
         }
@@ -447,7 +535,7 @@ public sealed class WebView2Session : IBrowserSession
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { _host.ReportProblem(Context, "Не удалось завершить запись журнала соединений: " + e.Message); }
         LogFile = null;
-        foreach (var view in _views.ToArray()) RemoveView(view);
+        foreach (var slot in _tabs.ToArray()) RemoveSlot(slot);
         foreach (var view in _backgroundViews.ToArray()) DisposeView(view);
         if (_permissionWindow is { } permissionWindow)
         {

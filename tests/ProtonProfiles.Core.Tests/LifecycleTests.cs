@@ -399,6 +399,30 @@ public class LifecycleTests
         Assert.Equal(20, env.Engine.Sessions.Select(s => s.Context.GenerationId).Distinct().Count());
     }
 
+    [Fact]
+    public async Task Session_closed_during_startup_never_opens_or_applies_revision()
+    {
+        using var env = new TestEnv();
+        var a = env.AddProfile();
+        const string failureReason = "Не удалось подготовить защиту во время запуска.";
+        env.Engine.OnSessionCreated = session =>
+        {
+            session.FailureReason = failureReason;
+            session.IsClosing = true;
+        };
+        var svc = env.Lifecycle();
+        var result = await svc.OpenAsync(a.Id);
+        Assert.Equal(OpenOutcome.Failed, result.Outcome);
+        Assert.Equal(failureReason, result.Message);
+        Assert.Equal(LifecyclePhase.Closed, svc.GetState(a.Id).Phase);
+        Assert.Equal(failureReason, svc.GetState(a.Id).LastError);
+        var stored = env.Repository.Get(a.Id)!;
+        Assert.Null(stored.LastOpenedAt);
+        Assert.Null(stored.LastAppliedRevision);
+        Assert.True(ProfileLock.TryAcquire(env.Paths, a.Id, out var lk));
+        lk!.Dispose();
+    }
+
     internal static async Task WaitUntil(Func<bool> condition, int timeoutMs = 5000)
     {
         var start = Environment.TickCount64;

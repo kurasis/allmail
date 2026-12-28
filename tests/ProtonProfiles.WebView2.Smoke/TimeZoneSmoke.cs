@@ -58,7 +58,7 @@ internal static class TimeZoneSmoke
                     if(policy==GraphicsPolicy.RuntimeDefault)await DisplayPostureSmoke.ClearAsync(core);
                     var config=new ProfileConfig{Id=Guid.NewGuid(),DisplayName="timezone "+label,GraphicsPolicy=policy,BrowserTimeZoneId=zone};
                     var iframePrepared=0;string? failure=null;var ua=core.Settings.UserAgent;
-                    await UserAgentHintsBootstrap.ApplyAsync(core,config,onFailure:reason=>{failure=reason;return Task.CompletedTask;},
+                    await UserAgentHintsBootstrap.ApplyAsync(core,config,onFailure:(reason,_,_)=>{failure=reason;return Task.CompletedTask;},
                         diagnostic:message=>{if(message.StartsWith("Time zone target iframe:"))iframePrepared++;});
                     using var report=JsonDocument.Parse(await ObserveAsync(core));
                     if(policy==GraphicsPolicy.StrictFingerprintExperimental&&(!report.RootElement.GetProperty("animationFrame").GetProperty("aligned").GetBoolean()||!report.RootElement.GetProperty("intlFractionalAligned").GetBoolean()))throw new InvalidOperationException("Native RAF/Intl precise clock bypass: "+report.RootElement);

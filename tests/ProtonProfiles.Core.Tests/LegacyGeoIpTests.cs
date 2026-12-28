@@ -1,4 +1,5 @@
 using System.Net;
+using ProtonProfiles.Core.Diagnostics;
 using ProtonProfiles.Core.Privacy;
 
 namespace ProtonProfiles.Core.Tests;
@@ -17,8 +18,11 @@ public class LegacyGeoIpTests
         Assert.Contains("GeoTimeZone 6.1.0", info.TimeZoneSource);
         Assert.Equal("Europe/London", db.Resolve([IPAddress.Parse("81.2.69.160")]).TimeZoneId);
         Assert.Equal("Asia/Tokyo", db.Resolve([IPAddress.Parse("2001:218::")]).TimeZoneId);
-        Assert.Throws<InvalidDataException>(() => db.Resolve([IPAddress.Parse("81.2.69.160"), IPAddress.Parse("2001:218::")]));
-        Assert.Throws<InvalidDataException>(() => db.Resolve([IPAddress.Parse("1.1.1.1")]));
+        var conflict = Assert.Throws<GeoIpResolutionException>(() => db.Resolve([IPAddress.Parse("81.2.69.160"), IPAddress.Parse("2001:218::")]));
+        Assert.Equal(GeoIpResolutionReason.ConflictingAddressFamilies, conflict.Failure.Reason);
+        Assert.True(conflict.Failure.IsLegacyDatabase);
+        var missing = Assert.Throws<GeoIpResolutionException>(() => db.Resolve([IPAddress.Parse("1.1.1.1")]));
+        Assert.Equal(GeoIpResolutionReason.TimeZoneNotFound, missing.Failure.Reason);
         Assert.Equal(info, new GeoIpTimeZoneDatabase(env.Paths).Inspect());
     }
 
@@ -27,7 +31,9 @@ public class LegacyGeoIpTests
     {
         using var env = new TestEnv(); var db = new GeoIpTimeZoneDatabase(env.Paths);
         db.Install(Fixture("GeoIPCity.dat"));
-        Assert.Contains("GeoIPCityv6", Assert.Throws<InvalidDataException>(() => db.Resolve([IPAddress.Parse("81.2.69.160"), IPAddress.Parse("2001:218::")])).Message);
+        var missingV6 = Assert.Throws<GeoIpResolutionException>(() => db.Resolve([IPAddress.Parse("81.2.69.160"), IPAddress.Parse("2001:218::")]));
+        Assert.Equal(GeoIpResolutionReason.MissingIpv6Database, missingV6.Failure.Reason);
+        Assert.Contains("GeoIPCityv6", missingV6.Message);
         db.Install(Fixture("GeoIPCityv6.dat.gz"));
         Assert.Equal("Europe/London", db.Resolve([IPAddress.Parse("81.2.69.160")]).TimeZoneId);
         Assert.Equal("Europe/London", db.Resolve([IPAddress.Parse("::ffff:81.2.69.160")]).TimeZoneId);

@@ -168,6 +168,50 @@ public sealed class ProfileCrashReportTests : IDisposable
         Assert.Empty(Directory.GetFiles(store.DirectoryPath, "*.tmp"));
     }
 
+    [Fact]
+    public async Task Privacy_protection_failure_exports_typed_trigger_scope_step_and_hresult_without_secrets()
+    {
+        var error = new TimeoutException("https://private.example.invalid/?token=private-token timed out");
+        var failure = ProfileCrashFailure.Protection(ProfileFailureArea.PrivacyProtection, error,
+            new(PrivacyProtectionTrigger.TargetAutoAttach, PrivacyTargetScope.ServiceWorker, PrivacyProtocolStep.ServiceWorkerResumeBatch, TimedOut: true));
+        var file = await new ProfileCrashReportStore(_paths).SaveAsync(Report() with { Failure = failure });
+        var json = await File.ReadAllTextAsync(file);
+        Assert.DoesNotContain("private", json, StringComparison.OrdinalIgnoreCase);
+        using var parsed = JsonDocument.Parse(json);
+        var captured = parsed.RootElement.GetProperty("Failure");
+        Assert.Equal("0x80131505", captured.GetProperty("HResultHex").GetString());
+        var privacy = captured.GetProperty("PrivacyProtection");
+        Assert.Equal("TargetAutoAttach", privacy.GetProperty("Trigger").GetString());
+        Assert.Equal("ServiceWorker", privacy.GetProperty("Scope").GetString());
+        Assert.Equal("ServiceWorkerResumeBatch", privacy.GetProperty("Step").GetString());
+        Assert.True(privacy.GetProperty("TimedOut").GetBoolean());
+        Assert.Contains("вовремя", ProfileCrashReport.Summary(failure));
+    }
+
+    [Theory]
+    [InlineData(GeoIpResolutionReason.NoPublicAddress)]
+    [InlineData(GeoIpResolutionReason.MissingIpv6Database)]
+    [InlineData(GeoIpResolutionReason.TimeZoneNotFound)]
+    [InlineData(GeoIpResolutionReason.AmbiguousCoordinates)]
+    [InlineData(GeoIpResolutionReason.ConflictingAddressFamilies)]
+    public async Task Geoip_resolution_failure_exports_reason_and_actionable_summary_without_runtime_blame(GeoIpResolutionReason reason)
+    {
+        var failure = ProfileCrashFailure.Startup(new GeoIpResolutionException(new(reason, true, true, true)));
+        Assert.Equal(ProfileCrashKind.StartupFailed, failure.Kind);
+        var summary = ProfileCrashReport.Summary(failure);
+        Assert.NotEmpty(summary);
+        Assert.DoesNotContain("WebView2", summary);
+        var file = await new ProfileCrashReportStore(_paths).SaveAsync(Report() with { Failure = failure });
+        var json = await File.ReadAllTextAsync(file);
+        using var parsed = JsonDocument.Parse(json);
+        var resolution = parsed.RootElement.GetProperty("Failure").GetProperty("GeoIpResolution");
+        Assert.Equal(reason.ToString(), resolution.GetProperty("Reason").GetString());
+        Assert.True(resolution.GetProperty("HasIpv4").GetBoolean());
+        Assert.True(resolution.GetProperty("HasIpv6").GetBoolean());
+        Assert.True(resolution.GetProperty("IsLegacyDatabase").GetBoolean());
+        Assert.Equal(4, resolution.EnumerateObject().Count());
+    }
+
     private static ProfileCrashReport Report() => ProfileCrashReport.Capture(Environment,
         new(ProfileCrashKind.BrowserProcessExited, ProfileCrashReason.Unexpected, null),
         new ProfileConfig { Id = Guid.NewGuid(), DisplayName = "not-exported" }, TimeSpan.FromSeconds(4), true, 1);

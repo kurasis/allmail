@@ -54,7 +54,9 @@ public sealed class LegacyGeoIpCityReader : IDisposable
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         if (IsIPv6 && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) address = address.MapToIPv6();
         var bytes = address.GetAddressBytes();
-        if (bytes.Length != (IsIPv6 ? 16 : 4)) throw new InvalidDataException("Для IPv6 выхода установите GeoIPCityv6.dat.gz вместе с IPv4-базой.");
+        if (bytes.Length != (IsIPv6 ? 16 : 4))
+            throw new ProtonProfiles.Core.Diagnostics.GeoIpResolutionException(
+                new(ProtonProfiles.Core.Diagnostics.GeoIpResolutionReason.MissingIpv6Database, !IsIPv6 && bytes.Length == 4, bytes.Length == 16, true));
         var node = 0;
         for (var bit = 0; bit < bytes.Length * 8; bit++)
         {
@@ -132,7 +134,12 @@ public sealed class LegacyGeoIpCityReader : IDisposable
         // Border cells can contain several zones; ocean/unknown cells have a longitude-only Etc/GMT fallback.
         if (result.AlternativeResults.Count != 0 || result.Result.StartsWith("Etc/GMT", StringComparison.Ordinal)
             || BrowserTimeZone.Validate(result.Result) is not null)
-            throw new InvalidDataException("Координаты Legacy-базы не определяют однозначный часовой пояс. Обновите базу или выберите пояс вручную.");
+        {
+            var normalized = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+            var v6 = normalized.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+            throw new ProtonProfiles.Core.Diagnostics.GeoIpResolutionException(
+                new(ProtonProfiles.Core.Diagnostics.GeoIpResolutionReason.AmbiguousCoordinates, !v6, v6, true));
+        }
         return result.Result;
     }
     private long RecordOffset(int leaf) => leaf + 5L * _segments;

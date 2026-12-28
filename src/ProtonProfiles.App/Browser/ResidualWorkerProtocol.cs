@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
+using ProtonProfiles.Core.Diagnostics;
 using ProtonProfiles.Core.Privacy;
 using ProtonProfiles.Core.Model;
 
@@ -12,11 +13,11 @@ internal sealed class ResidualWorkerProtocol
     private readonly CoreWebView2 _core;
     private readonly PrivacyException _exceptions;
     private readonly Func<bool> _current;
-    private readonly Func<string,Task>? _failure;
+    private readonly Func<string, PrivacyProtectionFailure, Exception?, Task>? _failure;
     private readonly Action<string>? _diagnostic;
     private readonly Dictionary<string,Task<string>> _breakpoints=[];
     private readonly Dictionary<string,string> _targets=[];
-    public ResidualWorkerProtocol(CoreWebView2 core,Func<bool> current,Func<string,Task>? failure,Action<string>? diagnostic,PrivacyException exceptions=PrivacyException.None)
+    public ResidualWorkerProtocol(CoreWebView2 core,Func<bool> current,Func<string, PrivacyProtectionFailure, Exception?, Task>? failure,Action<string>? diagnostic,PrivacyException exceptions=PrivacyException.None)
     {
         _exceptions=exceptions;
         _core=core;_current=current;_failure=failure;_diagnostic=diagnostic;
@@ -69,12 +70,18 @@ internal sealed class ResidualWorkerProtocol
             // failures on a live target still block the current profile.
             try
             {
-                using var targets=JsonDocument.Parse(await _core.CallDevToolsProtocolMethodAsync("Target.getTargets","{}"));
+                using var targets=JsonDocument.Parse(await _core.CallDevToolsProtocolMethodAsync("Target.getTargets","{}").WaitAsync(TimeSpan.FromSeconds(5)));
                 if(target is not null&&!targets.RootElement.GetProperty("targetInfos").EnumerateArray().Any(t=>t.GetProperty("targetId").GetString()==target)){Forget(e.SessionId);return;}
             }
             catch {if(!_current())return;}
             if(!_current() || !_breakpoints.ContainsKey(e.SessionId))return;
-            if(_failure is not null)try {await _failure("Не удалось ограничить аппаратные API worker: "+ex.Message);}catch {}
+            if(_failure is not null)
+                try
+                {
+                    await _failure("Не удалось ограничить аппаратные API worker: "+ex.Message,
+                        new(PrivacyProtectionTrigger.WorkerInstrumentation, PrivacyTargetScope.Worker, PrivacyProtocolStep.WorkerDebuggerStep, ex is TimeoutException), ex);
+                }
+                catch {}
         }
     }
 }

@@ -17,13 +17,18 @@ public sealed record DownloadInfo(GenerationContext Context, Guid DownloadId, st
 /// <summary>UI services the engine needs. Every call carries the immutable generation context.</summary>
 public interface IBrowserViewHost
 {
-    /// <summary>Places the main WebView of a generation into the window (initially hidden).</summary>
-    void Attach(GenerationContext context, WebView2 view);
-    void Detach(GenerationContext context, WebView2 view);
+    /// <summary>Places a live WebView tab of a generation into the window (initially hidden).</summary>
+    void Attach(GenerationContext context, Guid tabId, WebView2 view);
+    /// <summary>Adds deferred (unloaded) tabs before and after the active tab in one UI update.</summary>
+    void AttachDeferred(GenerationContext context, IReadOnlyList<(Guid Id, string Address)> before, IReadOnlyList<(Guid Id, string Address)> after);
+    /// <summary>Binds a newly created WebView to an existing deferred tab slot without changing its position.</summary>
+    void BindDeferred(GenerationContext context, Guid tabId, WebView2 view);
+    void Detach(GenerationContext context, Guid tabId, WebView2? view);
     /// <summary>Shows a tab only after its settings and guards have been installed.</summary>
     void TabReady(GenerationContext context, WebView2 view);
-    void SelectTab(GenerationContext context, WebView2 view);
+    void SelectTab(GenerationContext context, Guid tabId);
     WebView2? ActiveView(GenerationContext context);
+    Guid? ActiveTabId(GenerationContext context);
 
     Task<UserPermissionAnswer?> AskPermissionAsync(GenerationContext context, string origin, PermissionKindKey kind);
 

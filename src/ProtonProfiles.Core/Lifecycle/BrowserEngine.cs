@@ -33,6 +33,8 @@ public interface IBrowserSession
     string? RuntimeVersion { get; }
     WebRtcReadbackSummary? WebRtcReadback => null;
     PageGuardReadbackSummary? AudioReadback => null;
+    bool IsClosing => false;
+    string? FailureReason => null;
 
     /// <summary>Closes children and controllers and disposes the controls. Must be called on the UI thread.</summary>
     Task CloseAsync();

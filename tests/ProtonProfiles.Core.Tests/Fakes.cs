@@ -19,6 +19,7 @@ public sealed class FakeEngine : IBrowserEngine
     public TaskCompletionSource? StartGate { get; set; }
     public bool ExitOnClose { get; set; } = true;
     public Func<BrowserStartRequest, Exception?>? FailWith { get; set; }
+    public Action<FakeSession>? OnSessionCreated { get; set; }
 
     public async Task<IBrowserSession> StartAsync(BrowserStartRequest request, CancellationToken cancellationToken)
     {
@@ -26,6 +27,7 @@ public sealed class FakeEngine : IBrowserEngine
         Requests.Add(request);
         if (FailWith?.Invoke(request) is { } ex) throw ex;
         var session = new FakeSession(request.Context, this);
+        OnSessionCreated?.Invoke(session);
         if (StartGate is not null) await StartGate.Task;
         lock (Sessions) Sessions.Add(session);
         return session;
@@ -43,10 +45,13 @@ public sealed class FakeSession(GenerationContext context, FakeEngine engine) : 
     public string? RuntimeVersion => "fake-1.0";
     public WebRtcReadbackSummary? WebRtcReadback { get; set; }
     public PageGuardReadbackSummary? AudioReadback { get; set; }
+    public bool IsClosing { get; set; }
+    public string? FailureReason { get; set; }
     public int CloseCalls;
 
     public Task CloseAsync()
     {
+        IsClosing = true;
         Interlocked.Increment(ref CloseCalls);
         if (engine.ExitOnClose) _exit.TrySetResult();
         return Task.CompletedTask;

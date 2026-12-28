@@ -144,17 +144,21 @@ public sealed class GeoIpTimeZoneDatabase(ManagedPaths paths)
     public GeoIpTimeZoneResolution Resolve(IEnumerable<IPAddress> addresses)
     {
         var ips = addresses.Select(ip => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).Distinct().ToArray();
+        var hasIpv4 = ips.Any(ip => ip.AddressFamily == AddressFamily.InterNetwork);
+        var hasIpv6 = ips.Any(ip => ip.AddressFamily == AddressFamily.InterNetworkV6);
         if (ips.Length == 0 || ips.Length > 2 || ips.Any(ip => !IsPublic(ip)))
-            throw new InvalidDataException("Не удалось получить публичный IP выхода через сеть профиля.");
+            throw new ProtonProfiles.Core.Diagnostics.GeoIpResolutionException(
+                new(ProtonProfiles.Core.Diagnostics.GeoIpResolutionReason.NoPublicAddress, hasIpv4, hasIpv6, false));
         lock (Gate)
         {
             var files = Files();
             var zones = new HashSet<string>(StringComparer.Ordinal);
             using var mmdb = files.Length == 1 && files[0].EndsWith(".mmdb", StringComparison.OrdinalIgnoreCase) ? OpenMmdb(files[0]) : null;
+            var isLegacy = mmdb is null;
             var legacy = new List<LegacyGeoIpCityReader>();
             try
             {
-                if (mmdb is null) foreach (var file in files) legacy.Add(new(file));
+                if (isLegacy) foreach (var file in files) legacy.Add(new(file));
                 foreach (var ip in ips)
                 {
                     string? zone;
@@ -163,14 +167,24 @@ public sealed class GeoIpTimeZoneDatabase(ManagedPaths paths)
                     {
                         var v6 = ip.AddressFamily == AddressFamily.InterNetworkV6;
                         var reader = legacy.FirstOrDefault(r => r.IsIPv6 == v6) ?? (!v6 ? legacy.FirstOrDefault(r => r.IsIPv6) : null);
-                        if (reader is null) throw new InvalidDataException("Для IPv6 выхода установите GeoIPCityv6.dat.gz вместе с IPv4-базой. IPv6 нельзя игнорировать в режиме Авто.");
-                        zone = reader.FindTimeZone(ip);
+                        if (reader is null)
+                            throw new ProtonProfiles.Core.Diagnostics.GeoIpResolutionException(
+                                new(ProtonProfiles.Core.Diagnostics.GeoIpResolutionReason.MissingIpv6Database, hasIpv4, hasIpv6, true));
+                        try { zone = reader.FindTimeZone(ip); }
+                        catch (ProtonProfiles.Core.Diagnostics.GeoIpResolutionException e)
+                        {
+                            throw new ProtonProfiles.Core.Diagnostics.GeoIpResolutionException(
+                                e.Failure with { HasIpv4 = hasIpv4, HasIpv6 = hasIpv6, IsLegacyDatabase = true });
+                        }
                     }
                     if (zone is null || BrowserTimeZone.Validate(zone) is not null)
-                        throw new InvalidDataException("Локальная GeoIP-база не нашла часовой пояс IP выхода. Обновите базу или выберите пояс вручную.");
+                        throw new ProtonProfiles.Core.Diagnostics.GeoIpResolutionException(
+                            new(ProtonProfiles.Core.Diagnostics.GeoIpResolutionReason.TimeZoneNotFound, hasIpv4, hasIpv6, isLegacy));
                     zones.Add(zone);
                 }
-                if (zones.Count != 1) throw new InvalidDataException("IPv4 и IPv6 выхода относятся к разным часовым поясам. Проверьте прокси или выберите пояс вручную.");
+                if (zones.Count != 1)
+                    throw new ProtonProfiles.Core.Diagnostics.GeoIpResolutionException(
+                        new(ProtonProfiles.Core.Diagnostics.GeoIpResolutionReason.ConflictingAddressFamilies, hasIpv4, hasIpv6, isLegacy));
                 return new(zones.Single(), mmdb is not null ? Info(mmdb) : InspectFiles(files));
             }
             finally { foreach (var reader in legacy) reader.Dispose(); }

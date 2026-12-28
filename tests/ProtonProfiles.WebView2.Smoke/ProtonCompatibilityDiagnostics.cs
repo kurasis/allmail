@@ -24,7 +24,7 @@ internal static class ProtonCompatibilityDiagnostics
             {
                 var grid=new Grid();window.Content=grid;using var view=new WebView2();grid.Children.Add(view);await view.EnsureCoreWebView2Async(environment);var core=view.CoreWebView2;
                 core.PermissionRequested+=(_,e)=>{e.Handled=true;e.SavesInProfile=false;e.State=CoreWebView2PermissionState.Deny;};
-                string? failure=null;await UserAgentHintsBootstrap.ApplyAsync(core,config,onFailure:reason=>{failure=reason;return Task.CompletedTask;});
+                string? failure=null;await UserAgentHintsBootstrap.ApplyAsync(core,config,onFailure:(reason,_,_)=>{failure=reason;return Task.CompletedTask;});
                 await UserAgentHintsBootstrap.VerifyAsync(core,environment,config,true);
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(WebRtcPageGuard.Script);
                 if(AudioPageGuard.IsEnabled(config))await core.AddScriptToExecuteOnDocumentCreatedAsync(AudioPageGuard.Script);

@@ -51,7 +51,7 @@ public class WebRtcReadbackTests
     [InlineData("null")]
     public async Task Navigation_during_read_discards_old_document_result(string json)
     {
-        var document = new WebRtcDocumentTracker();
+        var document = new PageDocumentTracker();
         document.NavigationStarting(1);
         var current = document.DocumentReady(1)!;
         var pending = new TaskCompletionSource<string>();
@@ -65,7 +65,7 @@ public class WebRtcReadbackTests
     [Fact]
     public async Task Destroyed_frame_with_pending_exception_is_obsolete()
     {
-        var frame = new WebRtcDocumentTracker();
+        var frame = new PageDocumentTracker();
         var current = frame.DocumentReady(1)!;
         var pending = new TaskCompletionSource<string>();
         var task = WebRtcGuardReadback.ObserveAsync(() => pending.Task, current);
@@ -78,13 +78,30 @@ public class WebRtcReadbackTests
     [Fact]
     public void Stale_dom_event_does_not_reactivate_previous_document()
     {
-        var document = new WebRtcDocumentTracker();
+        var document = new PageDocumentTracker();
         document.NavigationStarting(1);
         var old = document.DocumentReady(1)!;
         document.NavigationStarting(2);
         Assert.Null(document.DocumentReady(1));
         Assert.False(old());
         Assert.True(document.DocumentReady(2)!());
+    }
+
+    [Fact]
+    public void Native_error_page_skips_readback_without_affecting_next_navigation()
+    {
+        var document = new PageDocumentTracker();
+        document.NavigationStarting(10);
+        document.ContentLoading(10, isErrorPage: true);
+        Assert.Null(document.DocumentReady(10));
+        document.NavigationStarting(11);
+        document.ContentLoading(11, isErrorPage: false);
+        var current = document.DocumentReady(11);
+        Assert.NotNull(current);
+        Assert.True(current!());
+        // Late error-page ContentLoading on the same navigation invalidates in-flight readback.
+        document.ContentLoading(11, isErrorPage: true);
+        Assert.False(current());
     }
 
     [Fact]

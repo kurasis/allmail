@@ -199,9 +199,12 @@ public sealed class WebView2Engine : IBrowserEngine
         var controllerOptions = CreateControllerOptions(environment, config);
         session.ControllerOptions = controllerOptions;
 
+        var activeIndex = savedTabs is { Addresses.Length: > 0 } ? Math.Clamp(savedTabs.ActiveIndex, 0, savedTabs.Addresses.Length - 1) : 0;
+        var firstAddress = savedTabs is { Addresses.Length: > 0 } ? savedTabs.Addresses[activeIndex] : navigation.StartUri.AbsoluteUri;
+        var mainTabId = Guid.NewGuid();
         var view = new WebView2 { Visibility = Visibility.Hidden };
-        _host.Attach(context, view);
-        session.SetMainView(view);
+        _host.Attach(context, mainTabId, view);
+        session.SetMainView(mainTabId, view, firstAddress);
         try
         {
             await view.EnsureCoreWebView2Async(environment, controllerOptions);
@@ -235,7 +238,7 @@ public sealed class WebView2Engine : IBrowserEngine
                 core.Settings.AreDevToolsEnabled = false;
                 if (config.UserAgentMode == UserAgentMode.Custom) core.Settings.UserAgent = config.CustomUserAgent!;
                 await ClientHintsRequests.ForCore(core, () => !session.IsClosing && request.IsCurrentGeneration(context),
-                    reason => StopAfterPrivacyFailureAsync(session, request, reason), stripClientHints: UserAgentHintsPrivacy.IsEnabled(config.GraphicsPolicy)).ConfigureAsync();
+                    reason => StopAfterPrivacyFailureAsync(session, request, reason, new(PrivacyProtectionTrigger.ClientHintsFiltering)), stripClientHints: UserAgentHintsPrivacy.IsEnabled(config.GraphicsPolicy)).ConfigureAsync();
                 var addresses = await AutoTimeZoneBootstrap.DiscoverAsync(core, cancellationToken, relayFailure: () => relay?.LastFailure);
                 if (!request.IsCurrentGeneration(context) || cancellationToken.IsCancellationRequested) return session;
                 session.AutoTimeZone = new GeoIpTimeZoneDatabase(_paths).Resolve(addresses);
@@ -249,7 +252,7 @@ public sealed class WebView2Engine : IBrowserEngine
         catch (Exception e)
         {
             await session.CloseAsync();
-            throw new BrowserStartException(e is GeoIpDiscoveryException ? e.Message : "Не удалось применить защиту страницы; открытие заблокировано: " + e.Message,
+            throw new BrowserStartException(e is GeoIpDiscoveryException or GeoIpResolutionException ? e.Message : "Не удалось применить защиту страницы; открытие заблокировано: " + e.Message,
                 processMayExist: true, partialSession: session, inner: e);
         }
         view.ZoomFactor = config.ZoomFactor;
@@ -258,11 +261,10 @@ public sealed class WebView2Engine : IBrowserEngine
         // navigation so the trace starts with the first request; a failure here must not block opening.
         session.LogFile = ConnectionLogFile.TryStart(_paths, context.ProfileId, session.Connections, DateTimeOffset.Now);
         await AttachNetworkLogAsync(core, session, "основное окно");
-        if (!request.IsCurrentGeneration(context) || cancellationToken.IsCancellationRequested) return session;
+        if (session.IsClosing || !request.IsCurrentGeneration(context) || cancellationToken.IsCancellationRequested) return session;
 
-        // Step 6: explicit navigation.
+        // Step 6: explicit navigation on the active tab; remaining saved tabs stay deferred until selected.
         session.TabReady(view);
-        var firstAddress = savedTabs is { Addresses.Length: > 0 } ? savedTabs.Addresses[0] : navigation.StartUri.AbsoluteUri;
         if (config.NetworkMode == NetworkMode.Proxy)
         {
             try
@@ -271,7 +273,7 @@ public sealed class WebView2Engine : IBrowserEngine
                 await ProxyStartupCheck.NavigateAsync(core, checkAddress, cancellationToken,
                     !StandardFingerprintPrivacy.IsEnabled(config.GraphicsPolicy) || ProfilePrivacy.Allows(config, PrivacyException.ServiceWorkers),
                     () => relay?.LastFailure);
-                if (!request.IsCurrentGeneration(context) || cancellationToken.IsCancellationRequested) return session;
+                if (session.IsClosing || !request.IsCurrentGeneration(context) || cancellationToken.IsCancellationRequested) return session;
                 if (checkAddress != firstAddress) core.Navigate(firstAddress);
             }
             catch (Exception e)
@@ -282,29 +284,9 @@ public sealed class WebView2Engine : IBrowserEngine
             }
         }
         else core.Navigate(firstAddress);
-        if (savedTabs is { Addresses.Length: > 0 })
-        {
-            try
-            {
-                for (var index = 1; index < savedTabs.Addresses.Length; index++)
-                {
-                    if (cancellationToken.IsCancellationRequested || !request.IsCurrentGeneration(context)) return session;
-                    var restored = await PrepareTabAsync(session);
-                    if (restored is null) return session;
-                    session.TabReady(restored);
-                    restored.CoreWebView2.Navigate(savedTabs.Addresses[index]);
-                }
-                if (session.IsClosing || cancellationToken.IsCancellationRequested || !request.IsCurrentGeneration(context)) return session;
-                _host.SelectTab(context, session.Views[savedTabs.ActiveIndex]);
-            }
-            catch (Exception e)
-            {
-                await session.CloseAsync();
-                throw new BrowserStartException("Не удалось восстановить вкладки; сохранённый список не изменён: " + e.Message,
-                    processMayExist: true, partialSession: session, inner: e);
-            }
-        }
-        session.StartupCompleted = true;
+        if (savedTabs is { Addresses.Length: > 1 } && !session.IsClosing && !cancellationToken.IsCancellationRequested && request.IsCurrentGeneration(context))
+            session.RestoreDeferredTabs(savedTabs, mainTabId);
+        if (!session.IsClosing) session.StartupCompleted = true;
         return session;
     }
 
@@ -315,7 +297,7 @@ public sealed class WebView2Engine : IBrowserEngine
             throw new ArgumentException("Введите HTTP/HTTPS адрес сайта.", nameof(address));
         try
         {
-            var view = await PrepareTabAsync(session);
+            var view = await PrepareTabAsync(session, initialAddress: normalized);
             if (view is null) return null;
             session.TabReady(view);
             view.CoreWebView2.Navigate(normalized);
@@ -325,18 +307,59 @@ public sealed class WebView2Engine : IBrowserEngine
         {
             if (session.IsClosing || session.Request is not { } request || !request.IsCurrentGeneration(session.Context)) return null;
             _host.ReportProblem(session.Context, "Не удалось открыть вкладку: " + e.Message);
-            await StopAfterPrivacyFailureAsync(session, request, "Не удалось подготовить защиту новой вкладки.", e);
+            await StopAfterPrivacyFailureAsync(session, request, "Не удалось подготовить защиту новой вкладки.",
+                new(PrivacyProtectionTrigger.NewTabPreparation, PrivacyTargetScope.Page), e);
             return null;
         }
     }
 
-    private async Task<WebView2?> PrepareTabAsync(WebView2Session session, bool preserveUnnavigated = false)
+    /// <summary>Materializes a deferred saved tab with the full privacy/SmartScreen pipeline before navigating.</summary>
+    public Task<WebView2?> ActivateDeferredTabAsync(WebView2Session session, Guid tabId)
+    {
+        if (session.IsClosing || session.Request is not { } request || !request.IsCurrentGeneration(session.Context))
+            return Task.FromResult<WebView2?>(null);
+        var slot = session.FindSlot(tabId);
+        if (slot is null) return Task.FromResult<WebView2?>(null);
+        if (slot.View is { } existing) return Task.FromResult<WebView2?>(existing);
+        if (slot.Activation is { } pending) return pending;
+        async Task<WebView2?> ActivateCoreAsync()
+        {
+            try
+            {
+                var view = await PrepareTabAsync(session, existingTabId: tabId);
+                if (view is null) return null;
+                if (session.IsClosing || !session.ContainsView(view) || !request.IsCurrentGeneration(session.Context))
+                {
+                    session.RemoveView(view);
+                    return null;
+                }
+                session.TabReady(view);
+                view.CoreWebView2.Navigate(slot.Address);
+                return view;
+            }
+            catch (Exception e)
+            {
+                if (session.IsClosing || !request.IsCurrentGeneration(session.Context)) return null;
+                _host.ReportProblem(session.Context, "Не удалось открыть вкладку: " + e.Message);
+                await StopAfterPrivacyFailureAsync(session, request, "Не удалось подготовить защиту вкладки.",
+                    new(PrivacyProtectionTrigger.DeferredTabActivation, PrivacyTargetScope.Page), e);
+                return null;
+            }
+            finally
+            {
+                slot.Activation = null;
+            }
+        }
+        return slot.Activation = ActivateCoreAsync();
+    }
+
+    private async Task<WebView2?> PrepareTabAsync(WebView2Session session, bool preserveUnnavigated = false, Guid? existingTabId = null, string initialAddress = "about:blank")
     {
         if (session.IsClosing || session.ControllerOptions is not { } options || session.Config is not { } config
             || session.Request is not { } request || !request.IsCurrentGeneration(session.Context)) return null;
         var zoom = session.MainView?.ZoomFactor ?? config.ZoomFactor;
         config = config with { ZoomFactor = zoom };
-        var view = await session.CreateTabViewAsync(options);
+        var view = await session.CreateTabViewAsync(options, existingTabId, initialAddress);
         if (view is null) return null;
         if (session.IsClosing || !request.IsCurrentGeneration(session.Context)) { session.RemoveView(view); return null; }
         view.ZoomFactor = zoom;
@@ -412,7 +435,8 @@ public sealed class WebView2Engine : IBrowserEngine
     {
         var ctx = request.Context;
         bool IsCurrentView() => IsViewCurrent(session, request, core);
-        Task PrivacyFailure(string reason) => IsCurrentView() ? StopAfterPrivacyFailureAsync(session, request, reason) : Task.CompletedTask;
+        Task PrivacyFailure(string reason, PrivacyProtectionFailure privacy, Exception? error) =>
+            IsCurrentView() ? StopAfterPrivacyFailureAsync(session, request, reason, privacy, error) : Task.CompletedTask;
         var navigation = _navigation.ForProfile(config);
         if (!authenticationConfigured) await ConfigureAuthenticationAsync(core, session, request, config);
         var s = core.Settings;
@@ -434,7 +458,8 @@ public sealed class WebView2Engine : IBrowserEngine
             refreshHardwarePermissions: () => session.RefreshHardwarePermissionsAsync(config, PrivacyDiagnostic));
         // Apply the internal-origin guard in every real profile controller, including
         // popups and non-strict modes, before its first website navigation.
-        await ClientHintsRequests.ForCore(core, IsCurrentView, PrivacyFailure, stripClientHints: false).ConfigureAsync();
+        await ClientHintsRequests.ForCore(core, IsCurrentView,
+            reason => PrivacyFailure(reason, new(PrivacyProtectionTrigger.ClientHintsFiltering), null), stripClientHints: false).ConfigureAsync();
 
         core.NavigationStarting += (_, e) =>
         {
@@ -450,7 +475,7 @@ public sealed class WebView2Engine : IBrowserEngine
         core.NewWindowRequested += async (_, e) =>
         {
             var deferral = e.GetDeferral();
-            var failed = false;
+            Exception? childFailure = null;
             try
             {
                 e.Handled = true;
@@ -475,14 +500,16 @@ public sealed class WebView2Engine : IBrowserEngine
                 if (IsCurrentView())
                 {
                     _host.ReportProblem(ctx, "Не удалось открыть вкладку: " + ex.Message);
-                    failed = true;
+                    childFailure = ex;
                 }
             }
             finally
             {
                 deferral.Complete();
             }
-            if (failed) await StopAfterPrivacyFailureAsync(session, request, "Не удалось подготовить защиту дочернего окна.");
+            if (childFailure is not null)
+                await StopAfterPrivacyFailureAsync(session, request, "Не удалось подготовить защиту дочернего окна.",
+                    new(PrivacyProtectionTrigger.ChildWindowPreparation, PrivacyTargetScope.ChildDocument), childFailure);
         };
 
         core.WindowCloseRequested += async (_, _) =>
@@ -528,11 +555,11 @@ public sealed class WebView2Engine : IBrowserEngine
     private void CaptureCrash(WebView2Session session, ProfileConfig config, ProfileCrashFailure failure) =>
         CaptureFailure(session.Context, config, failure, session);
 
-    private void CaptureControlledFailure(WebView2Session session, ProfileFailureArea area, Exception? error = null)
+    private void CaptureControlledFailure(WebView2Session session, ProfileFailureArea area, Exception? error = null, PrivacyProtectionFailure? privacy = null)
     {
         if (session.IsClosing || session.Request is not { } request || !request.IsCurrentGeneration(session.Context)
             || !session.TryBeginControlledFailureReport()) return;
-        CaptureCrash(session, session.Config ?? request.Config, ProfileCrashFailure.Protection(area, error));
+        CaptureCrash(session, session.Config ?? request.Config, ProfileCrashFailure.Protection(area, error, privacy));
     }
 
     private void CaptureFailure(GenerationContext context, ProfileConfig config, ProfileCrashFailure failure, WebView2Session? session)
@@ -543,7 +570,7 @@ public sealed class WebView2Engine : IBrowserEngine
             SdkVersion, session?.RuntimeVersion, System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString()),
-            failure, config, session?.Uptime ?? TimeSpan.Zero, session?.StartupCompleted ?? false, session?.Views.Count ?? 0);
+            failure, config, session?.Uptime ?? TimeSpan.Zero, session?.StartupCompleted ?? false, session?.ReportTabCount ?? 0);
         _ = SaveCrashAsync(context, report);
     }
 
@@ -680,6 +707,7 @@ public sealed class WebView2Engine : IBrowserEngine
         // These late observations detect failures; they cannot retroactively prevent earlier traffic.
         var document = new PageDocumentTracker();
         core.NavigationStarting += (_, e) => document.NavigationStarting(e.NavigationId);
+        core.ContentLoading += (_, e) => document.ContentLoading(e.NavigationId, e.IsErrorPage);
         core.DOMContentLoaded += async (_, e) =>
         {
             if (document.DocumentReady(e.NavigationId) is { } isCurrentDocument)
@@ -691,6 +719,7 @@ public sealed class WebView2Engine : IBrowserEngine
             var frame = e.Frame;
             var frameDocument = new PageDocumentTracker();
             frame.NavigationStarting += (_, navigation) => frameDocument.NavigationStarting(navigation.NavigationId);
+            frame.ContentLoading += (_, loading) => frameDocument.ContentLoading(loading.NavigationId, loading.IsErrorPage);
             frame.Destroyed += (_, _) => frameDocument.Destroy();
             frame.DOMContentLoaded += async (_, ready) =>
             {
@@ -700,6 +729,15 @@ public sealed class WebView2Engine : IBrowserEngine
             };
         };
     }
+
+    private static PrivacyTargetScope MapScope(WebRtcReadbackScope scope) => scope switch
+    {
+        WebRtcReadbackScope.MainDocument => PrivacyTargetScope.MainDocument,
+        WebRtcReadbackScope.ChildDocument => PrivacyTargetScope.ChildDocument,
+        WebRtcReadbackScope.Frame => PrivacyTargetScope.Frame,
+        WebRtcReadbackScope.DiagnosticDocument => PrivacyTargetScope.DiagnosticDocument,
+        _ => PrivacyTargetScope.Unknown,
+    };
 
     private async Task ObserveDocumentGuardsAsync(Func<string, Task<string>> read, WebView2Session session, BrowserStartRequest request,
         Func<bool> isCurrentDocument, WebRtcReadbackScope scope, bool rtc, bool audio)
@@ -714,7 +752,8 @@ public sealed class WebView2Engine : IBrowserEngine
         if (outcome == PageGuardReadbackOutcome.Violation)
         {
             session.AudioGuardFailed = true;
-            await StopAfterPrivacyFailureAsync(session, request, "Подтверждено нарушение блокировки Web Audio в документе.");
+            await StopAfterPrivacyFailureAsync(session, request, "Подтверждено нарушение блокировки Web Audio в документе.",
+                new(PrivacyProtectionTrigger.AudioReadbackViolation, MapScope(scope)));
         }
     }
 
@@ -729,26 +768,30 @@ public sealed class WebView2Engine : IBrowserEngine
             _host.ReportProblem(request.Context, "Не удалось проверить блокировку WebRTC в одном из документов. Блокировка остаётся включённой; полное покрытие не подтверждено.");
         }
         if (outcome == WebRtcReadbackOutcome.Violation)
-            await FailWebRtcProfileAsync(session, request,
+            await FailWebRtcProfileAsync(session, request, scope,
                 scope == WebRtcReadbackScope.Frame ? "Подтверждено нарушение блокировки WebRTC во вложенном документе."
                     : "Подтверждено нарушение блокировки WebRTC в документе окна.");
     }
 
-    private async Task FailWebRtcProfileAsync(WebView2Session session, BrowserStartRequest request,
+    private async Task FailWebRtcProfileAsync(WebView2Session session, BrowserStartRequest request, WebRtcReadbackScope scope,
         string reason = "Не удалось применить блокировку WebRTC к новому окну.")
     {
         if (session.IsClosing) return;
         session.WebRtcGuardFailed = true;
-        await StopAfterPrivacyFailureAsync(session, request, reason);
+        await StopAfterPrivacyFailureAsync(session, request, reason,
+            new(PrivacyProtectionTrigger.WebRtcReadbackViolation, MapScope(scope)));
     }
 
-    private async Task StopAfterPrivacyFailureAsync(WebView2Session session, BrowserStartRequest request, string reason, Exception? error = null)
+    private async Task StopAfterPrivacyFailureAsync(WebView2Session session, BrowserStartRequest request, string reason,
+        PrivacyProtectionFailure? privacy = null, Exception? error = null)
     {
         if (session.IsClosing || !request.IsCurrentGeneration(request.Context)) return;
-        CaptureControlledFailure(session, ProfileFailureArea.PrivacyProtection, error);
+        var fullReason = reason + " Открытие заблокировано; проверьте совместимость среды выполнения.";
+        session.FailureReason = fullReason;
+        CaptureControlledFailure(session, ProfileFailureArea.PrivacyProtection, error, privacy);
         // Stop new contexts immediately, then let the lifecycle gate await this generation's process exit.
         await session.CloseAsync();
-        await _host.StopProfileAsync(request.Context, reason + " Открытие заблокировано; проверьте совместимость среды выполнения.");
+        await _host.StopProfileAsync(request.Context, fullReason);
     }
 
     /// <summary>
@@ -819,7 +862,7 @@ public sealed class WebView2Engine : IBrowserEngine
             await BrowserPermissionRequests.InstallAsync(core, config, () => !session.IsClosing && request.IsCurrentGeneration(ctx),
                 denyAll: true, diagnostic: PrivacyDiagnostic);
             await UserAgentHintsBootstrap.ApplyAsync(core, config, () => !session.IsClosing && request.IsCurrentGeneration(ctx),
-                reason => StopAfterPrivacyFailureAsync(session, request, reason), applyHardwarePermissions: false);
+                (reason, privacy, error) => StopAfterPrivacyFailureAsync(session, request, reason, privacy, error), applyHardwarePermissions: false);
             await UserAgentHintsBootstrap.VerifyAsync(core, session.Environment, config, verify: true,
                 refreshHardwarePermissions: () => session.RefreshHardwarePermissionsAsync(config, PrivacyDiagnostic));
         }
@@ -877,7 +920,8 @@ public sealed class WebView2Engine : IBrowserEngine
         try { await InstallPageGuardAsync(core, session, config, request, scope: WebRtcReadbackScope.DiagnosticDocument); }
         catch (Exception e)
         {
-            await StopAfterPrivacyFailureAsync(session, request, "Не удалось применить защиту к странице проверки.", e);
+            await StopAfterPrivacyFailureAsync(session, request, "Не удалось применить защиту к странице проверки.",
+                new(PrivacyProtectionTrigger.DiagnosticViewPreparation, PrivacyTargetScope.DiagnosticDocument), e);
             return e.Message;
         }
         try { await VerifyGraphicsRestrictionAsync(core, config); }
@@ -931,7 +975,7 @@ public sealed class WebView2Engine : IBrowserEngine
         // The relay owns upstream proxy auth. Never use OS credentials or native dialogs.
         core.BasicAuthenticationRequested += (_, e) => e.Cancel = true;
         await ClientHintsRequests.ForCore(core, Current,
-            reason => Current() ? StopAfterPrivacyFailureAsync(session, request, reason) : Task.CompletedTask, stripClientHints: false,
+            reason => Current() ? StopAfterPrivacyFailureAsync(session, request, reason, new(PrivacyProtectionTrigger.ClientHintsFiltering)) : Task.CompletedTask, stripClientHints: false,
             failureDiagnostic: error => { if (Current()) CaptureControlledFailure(session, ProfileFailureArea.HttpClientHints, error); }).ConfigureAsync();
     }
 

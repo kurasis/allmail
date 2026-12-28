@@ -29,17 +29,21 @@ public sealed record ProfileCrashFailure(ProfileCrashKind Kind, ProfileCrashReas
 {
     public string[]? ManagedFrames { get; init; }
     public BrowserProtocolFailure? Protocol { get; init; }
+    public PrivacyProtectionFailure? PrivacyProtection { get; init; }
     public GeoIpDiscoveryFailure? GeoIpDiscovery { get; init; }
+    public GeoIpResolutionFailure? GeoIpResolution { get; init; }
     public ProxyConnectionFailure? ProxyConnection { get; init; }
     public ProxyRelayFailure? ObservedProxyRelayFailure { get; init; }
     public string? HResultHex => HResult is { } code ? $"0x{code:X8}" : null;
-    public static ProfileCrashFailure Protection(ProfileFailureArea area, Exception? error = null) => new(
+    public static ProfileCrashFailure Protection(ProfileFailureArea area, Exception? error = null,
+        PrivacyProtectionFailure? privacy = null) => new(
         ProfileCrashKind.ProtectionFailed, ProfileCrashReason.Unexpected, null,
         ProfileCrashSource.ProfileProtection, area, error?.HResult)
-        { ManagedFrames = TechnicalFrames(error), Protocol = (error as BrowserProtocolException)?.Failure };
+        { ManagedFrames = TechnicalFrames(error), Protocol = (error as BrowserProtocolException)?.Failure, PrivacyProtection = privacy };
     public static ProfileCrashFailure Startup(Exception error)
     {
         var geoIp = error as GeoIpDiscoveryException;
+        var geoIpResolution = error as GeoIpResolutionException;
         var proxy = error as ProxyConnectionException;
         var connection = proxy is not null || geoIp is not null && geoIp.Failure.Reason != GeoIpDiscoveryReason.EvaluationFailed;
         return new(
@@ -47,7 +51,7 @@ public sealed record ProfileCrashFailure(ProfileCrashKind Kind, ProfileCrashReas
             connection ? ProfileCrashReason.ConnectionUnavailable : ProfileCrashReason.LaunchFailed, null,
             ProfileCrashSource.BrowserEnvironment, ProfileFailureArea.ProfileStartup, error.HResult)
         {
-            ManagedFrames = TechnicalFrames(error), GeoIpDiscovery = geoIp?.Failure,
+            ManagedFrames = TechnicalFrames(error), GeoIpDiscovery = geoIp?.Failure, GeoIpResolution = geoIpResolution?.Failure,
             ProxyConnection = proxy?.Failure, ObservedProxyRelayFailure = proxy?.ObservedRelayFailure ?? geoIp?.ObservedRelayFailure,
         };
     }
@@ -57,7 +61,8 @@ public sealed record ProfileCrashFailure(ProfileCrashKind Kind, ProfileCrashReas
         : new System.Diagnostics.StackTrace(error is BrowserProtocolException protocol ? protocol.InnerException! : error, false).GetFrames().Select(frame => frame.GetMethod())
             .Where(method => method?.DeclaringType?.Namespace is { } ns
                 && (ns.StartsWith("Microsoft.Web.WebView2.", StringComparison.Ordinal)
-                    || ns.StartsWith("ProtonProfiles.App.Browser", StringComparison.Ordinal)))
+                    || ns.StartsWith("ProtonProfiles.App.Browser", StringComparison.Ordinal)
+                    || ns.StartsWith("ProtonProfiles.Core.Privacy", StringComparison.Ordinal)))
             .Select(method => $"{method!.DeclaringType!.FullName}.{method.Name}")
             .Take(12).ToArray();
 }
@@ -84,8 +89,12 @@ public sealed record ProfileCrashReport(
             ? ProxyConnectionMessages.Describe(failure.ObservedProxyRelayFailure)
             : "Не удалось определить IP для автоматического часового пояса. Проверьте соединение, прокси и доступность сервисов определения IP.")
             + " После устранения причины откройте профиль снова.",
+        ProfileCrashKind.StartupFailed when failure.GeoIpResolution is { } resolution =>
+            GeoIpResolutionMessages.Describe(resolution.Reason),
         ProfileCrashKind.ProtectionFailed when failure.Area == ProfileFailureArea.HttpClientHints =>
             "Не удалось применить защиту HTTP Client Hints. Профиль закрыт. Перезапустите приложение; если ошибка повторяется, пришлите отчёт.",
+        ProfileCrashKind.ProtectionFailed when failure.PrivacyProtection is { TimedOut: true } =>
+            "Не удалось вовремя подтвердить защиту вложенного контекста браузера. Профиль закрыт. Откройте его заново; если ошибка повторяется, пришлите отчёт.",
         ProfileCrashKind.ProtectionFailed => "Не удалось подтвердить защиту профиля. Профиль закрыт. Откройте его заново; если ошибка повторяется, пришлите отчёт.",
         ProfileCrashKind.StartupFailed => "Не удалось запустить профиль. Проверьте настройки и WebView2 Runtime; если ошибка повторяется, пришлите отчёт.",
         _ => ProcessSummary(failure),
