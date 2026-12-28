@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using ProtonProfiles.Core.Diagnostics;
 using ProtonProfiles.Core.Interchange;
 using ProtonProfiles.Core.Model;
 using ProtonProfiles.Core.Persistence;
@@ -25,9 +26,13 @@ public class GeoIpTimeZoneTests
         Assert.Equal(info, db.Inspect());
         Assert.Equal("Europe/London", db.Resolve([IPAddress.Parse("81.2.69.160")]).TimeZoneId);
         Assert.Equal("Asia/Tokyo", db.Resolve([IPAddress.Parse("2001:218::")]).TimeZoneId);
-        Assert.Throws<InvalidDataException>(() => db.Resolve([IPAddress.Parse("81.2.69.160"), IPAddress.Parse("2001:218::")]));
-        Assert.Throws<InvalidDataException>(() => db.Resolve([IPAddress.Parse("1.1.1.1")]));
-        Assert.Throws<InvalidDataException>(() => db.Resolve([]));
+        var conflict = Assert.Throws<GeoIpResolutionException>(() => db.Resolve([IPAddress.Parse("81.2.69.160"), IPAddress.Parse("2001:218::")]));
+        Assert.Equal(GeoIpResolutionReason.ConflictingAddressFamilies, conflict.Failure.Reason);
+        Assert.True(conflict.Failure.HasIpv4 && conflict.Failure.HasIpv6 && !conflict.Failure.IsLegacyDatabase);
+        var missing = Assert.Throws<GeoIpResolutionException>(() => db.Resolve([IPAddress.Parse("1.1.1.1")]));
+        Assert.Equal(GeoIpResolutionReason.TimeZoneNotFound, missing.Failure.Reason);
+        var empty = Assert.Throws<GeoIpResolutionException>(() => db.Resolve([]));
+        Assert.Equal(GeoIpResolutionReason.NoPublicAddress, empty.Failure.Reason);
     }
 
     [Fact]

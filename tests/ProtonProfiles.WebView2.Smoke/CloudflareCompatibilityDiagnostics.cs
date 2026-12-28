@@ -94,8 +94,11 @@ internal static class CloudflareCompatibilityDiagnostics
         public List<object> FailedResources { get; } = [];
         public List<string> Problems { get; } = [];
         public Host(Window window) => window.Content = _pages;
-        public void Attach(GenerationContext context, WebView2 view)
+        private readonly Dictionary<Guid, WebView2> _tabViews = [];
+        private Guid? _activeId;
+        public void Attach(GenerationContext context, Guid tabId, WebView2 view)
         {
+            _tabViews[tabId] = view;
             _pages.Children.Add(view); view.Visibility=Visibility.Hidden;
             view.CoreWebView2InitializationCompleted += async (_, e) => {
                 if (!e.IsSuccess) return;
@@ -125,10 +128,13 @@ internal static class CloudflareCompatibilityDiagnostics
                 catch (Exception error) { Problems.Add("Diagnostic observer unavailable: " + error.GetType().Name); }
             };
         }
-        public void Detach(GenerationContext context, WebView2 view) { _pages.Children.Remove(view); if (_active==view) _active=null; }
-        public void TabReady(GenerationContext context, WebView2 view) => SelectTab(context, view);
-        public void SelectTab(GenerationContext context, WebView2 view) { foreach (WebView2 page in _pages.Children) page.Visibility=page==view?Visibility.Visible:Visibility.Hidden; _active=view; }
+        public void AttachDeferred(GenerationContext context, IReadOnlyList<(Guid Id, string Address)> before, IReadOnlyList<(Guid Id, string Address)> after) { }
+        public void BindDeferred(GenerationContext context, Guid tabId, WebView2 view) => Attach(context, tabId, view);
+        public void Detach(GenerationContext context, Guid tabId, WebView2? view) { _tabViews.Remove(tabId); if (view is not null) _pages.Children.Remove(view); if (_active==view) { _active=null; _activeId=null; } }
+        public void TabReady(GenerationContext context, WebView2 view) { foreach (WebView2 page in _pages.Children) page.Visibility=page==view?Visibility.Visible:Visibility.Hidden; _active=view; _activeId=_tabViews.FirstOrDefault(p=>ReferenceEquals(p.Value,view)).Key; }
+        public void SelectTab(GenerationContext context, Guid tabId) { if (_tabViews.TryGetValue(tabId, out var view)) TabReady(context, view); }
         public WebView2? ActiveView(GenerationContext context) => _active;
+        public Guid? ActiveTabId(GenerationContext context) => _activeId;
         public Task<UserPermissionAnswer?> AskPermissionAsync(GenerationContext context, string origin, PermissionKindKey kind) => Task.FromResult<UserPermissionAnswer?>(null);
         public void OfferExternalLink(GenerationContext context, string uri) { }
         public Task<string?> ChooseDownloadPathAsync(GenerationContext context, string sanitizedFileName, string? initialDirectory) => Task.FromResult<string?>(null);

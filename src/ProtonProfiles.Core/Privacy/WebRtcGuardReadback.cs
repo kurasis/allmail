@@ -33,14 +33,13 @@ public static class WebRtcGuardReadback
     }
 }
 
-/// <summary>STA-thread document lifetime tracking. An asynchronous result must not belong to an older navigation.</summary>
-public sealed class WebRtcDocumentTracker : PageDocumentTracker { }
-
+/// <summary>STA-thread document lifetime tracking. An asynchronous result must not belong to an older navigation or native error page.</summary>
 public class PageDocumentTracker
 {
     private ulong? _navigationId;
     private long _revision;
     private bool _ready;
+    private bool _errorPage;
     private bool _destroyed;
 
     public void NavigationStarting(ulong navigationId)
@@ -49,21 +48,36 @@ public class PageDocumentTracker
         _navigationId = navigationId;
         _revision++;
         _ready = false;
+        _errorPage = false;
+    }
+
+    public void ContentLoading(ulong navigationId, bool isErrorPage)
+    {
+        if (_destroyed || (_navigationId is { } current && current != navigationId)) return;
+        _navigationId = navigationId;
+        _errorPage = isErrorPage;
+        if (isErrorPage)
+        {
+            _ready = false;
+            _revision++;
+        }
     }
 
     public Func<bool>? DocumentReady(ulong navigationId)
     {
         if (_destroyed || (_navigationId is { } current && current != navigationId)) return null;
+        if (_errorPage) return null;
         _navigationId = navigationId;
         _ready = true;
         var revision = _revision;
-        return () => !_destroyed && _ready && _revision == revision;
+        return () => !_destroyed && _ready && !_errorPage && _revision == revision;
     }
 
     public void Destroy()
     {
         _destroyed = true;
         _ready = false;
+        _errorPage = false;
         _revision++;
     }
 }

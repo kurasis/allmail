@@ -143,7 +143,8 @@ internal static class ProfileCrashSmoke
             var genericStop = (Func<string, Task>)typeof(ClientHintsRequests).GetField("_onFailure", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(genericFailure)!;
             await genericStop("privacy guard failure without managed exception");
             await WaitNotice(8, true);
-            Require(notices[^1].Failure is { Kind: ProfileCrashKind.ProtectionFailed, Area: ProfileFailureArea.PrivacyProtection, HResult: null }, "generic protection stop has report without fabricated error code");
+            Require(notices[^1].Failure is { Kind: ProfileCrashKind.ProtectionFailed, Area: ProfileFailureArea.PrivacyProtection, HResult: null,
+                PrivacyProtection.Trigger: PrivacyProtectionTrigger.ClientHintsFiltering }, "generic protection stop has report with trigger and without fabricated error code");
             CloseDialogs();
             foreach (var file in Directory.GetFiles(store.DirectoryPath, "*.json"))
             {

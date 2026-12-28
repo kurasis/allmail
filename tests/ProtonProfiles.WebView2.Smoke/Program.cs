@@ -239,7 +239,7 @@ internal static class Program
             // the altered Settings in place for the normalization to actually change.
             await core.CallDevToolsProtocolMethodAsync("Page.disable", "{}");
         }
-        await UserAgentHintsBootstrap.ApplyAsync(core, config, onFailure: reason => { protocolFailure = reason; Console.Error.WriteLine(reason); return Task.CompletedTask; }, diagnostic: message => {
+        await UserAgentHintsBootstrap.ApplyAsync(core, config, onFailure: (reason, _, _) => { protocolFailure = reason; Console.Error.WriteLine(reason); return Task.CompletedTask; }, diagnostic: message => {
             Console.WriteLine(label + " " + message);
             if(message=="Strict service worker target: stopped; startup not resumed")serviceStopped.TrySetResult();
         });

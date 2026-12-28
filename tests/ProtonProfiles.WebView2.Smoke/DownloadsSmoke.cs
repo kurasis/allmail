@@ -175,7 +175,7 @@ internal static class DownloadsSmoke
             await Until(() => autoClose.Info.Phase == DownloadPhase.Completed && b.BackgroundDownloadViewCount == 0);
             Require(new FileInfo(autoClose.FilePath!).Length == Server.Size && File.ReadAllBytes(autoClose.FilePath!).Select((value, index) => value == (byte)(index % 251)).All(value => value), "auto-closed popup complete binary payload");
             // Explicit profile shutdown still cancels a transfer retained from a closed tab.
-            host.SelectTab(a.Context, repeatedView);
+            host.SelectTab(a.Context, a.FindSlot(repeatedView)!.Id);
             repeatedView.CoreWebView2.Navigate(server.Url + "/closing.bin");
             await Until(() => host.Panel.Items(a.Context.ProfileId).Any(i => i.FileName == "closing.bin" && i.Info.BytesReceived > 0));
             staleCancel = host.Panel.Items(a.Context.ProfileId).Single(i => i.FileName == "closing.bin").Info.Cancel;
@@ -257,8 +257,10 @@ internal static class DownloadsSmoke
         private readonly List<CoreWebView2DownloadOperation> _observedOperations = [];
         internal Action<CoreWebView2>? ConfigureDownloadDiagnostics { get; init; }
         public Host(Window window, string directory) { _directory = directory; var root = new DockPanel(); DockPanel.SetDock(Panel, Dock.Bottom); root.Children.Add(Panel); root.Children.Add(_pages); window.Content = root; }
-        public void Attach(GenerationContext context, WebView2 view)
+        private readonly Dictionary<Guid, WebView2> _tabViews = [];
+        public void Attach(GenerationContext context, Guid tabId, WebView2 view)
         {
+            _tabViews[tabId] = view;
             _pages.Children.Add(view); view.Visibility = Visibility.Hidden; Panel.SelectProfile(context.ProfileId);
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
@@ -282,6 +284,8 @@ internal static class DownloadsSmoke
                 { if (navigation.IsSuccess && view.CoreWebView2.Source.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) && view.CoreWebView2.Source.EndsWith('/')) Loaded.Add(view); };
             };
         }
+        public void AttachDeferred(GenerationContext context, IReadOnlyList<(Guid Id, string Address)> before, IReadOnlyList<(Guid Id, string Address)> after) { }
+        public void BindDeferred(GenerationContext context, Guid tabId, WebView2 view) => Attach(context, tabId, view);
         // Read before profile cleanup cancels operations and destroys the evidence.
         // Only the disposable loopback fixture records these native operations.
         internal void DumpDownloadStates()
@@ -299,10 +303,21 @@ internal static class DownloadsSmoke
             }
         }
         private string SafeDiagnosticUri(string address) => ConfigureDownloadDiagnostics is null ? address : new Uri(address).GetLeftPart(UriPartial.Path);
-        public void Detach(GenerationContext context, WebView2 view) => _pages.Children.Remove(view);
-        public void TabReady(GenerationContext context, WebView2 view) => SelectTab(context, view);
-        public void SelectTab(GenerationContext context, WebView2 view) { foreach (WebView2 browser in _pages.Children) browser.Visibility = ReferenceEquals(browser, view) ? Visibility.Visible : Visibility.Hidden; }
+        public void Detach(GenerationContext context, Guid tabId, WebView2? view)
+        {
+            _tabViews.Remove(tabId);
+            if (view is not null) _pages.Children.Remove(view);
+        }
+        public void TabReady(GenerationContext context, WebView2 view)
+        {
+            foreach (WebView2 browser in _pages.Children) browser.Visibility = ReferenceEquals(browser, view) ? Visibility.Visible : Visibility.Hidden;
+        }
+        public void SelectTab(GenerationContext context, Guid tabId)
+        {
+            if (_tabViews.TryGetValue(tabId, out var view)) TabReady(context, view);
+        }
         public WebView2? ActiveView(GenerationContext context) => _pages.Children.OfType<WebView2>().FirstOrDefault(v => v.Visibility == Visibility.Visible);
+        public Guid? ActiveTabId(GenerationContext context) => ActiveView(context) is { } active ? _tabViews.FirstOrDefault(p => ReferenceEquals(p.Value, active)).Key : null;
         public Task<UserPermissionAnswer?> AskPermissionAsync(GenerationContext context, string origin, PermissionKindKey kind) => Task.FromResult<UserPermissionAnswer?>(UserPermissionAnswer.AllowOnce);
         public void OfferExternalLink(GenerationContext context, string uri) => throw new InvalidOperationException("download navigation escaped profile");
         public async Task<string?> ChooseDownloadPathAsync(GenerationContext context, string name, string? initialDirectory)

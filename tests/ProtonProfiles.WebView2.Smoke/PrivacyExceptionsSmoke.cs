@@ -25,14 +25,14 @@ internal static class PrivacyExceptionsSmoke
                 var core=main.CoreWebView2;core.SetVirtualHostNameToFolderMapping("exception-smoke.test",AppContext.BaseDirectory,CoreWebView2HostResourceAccessKind.DenyCors);
                 await NavigateAsync(core,"https://exception-smoke.test/header-control.html");var baseline=await EvaluateAsync(core,Observation);
                 string? failure=null;
-                await UserAgentHintsBootstrap.ApplyAsync(core,config,onFailure:reason=>{failure=reason;return Task.CompletedTask;});
+                await UserAgentHintsBootstrap.ApplyAsync(core,config,onFailure:(reason,_,_)=>{failure=reason;return Task.CompletedTask;});
                 if(AudioPageGuard.IsEnabled(config))await core.AddScriptToExecuteOnDocumentCreatedAsync(AudioPageGuard.Script);
                 await UserAgentHintsBootstrap.VerifyAsync(core,environment,config,true);
                 await NavigateAsync(core,"https://exception-smoke.test/header-control.html?protected");
                 await CheckAsync(core,config,baseline,"main");
                 using var child=new WebView2();grid.Children.Add(child);await child.EnsureCoreWebView2Async(environment);
                 child.CoreWebView2.SetVirtualHostNameToFolderMapping("exception-smoke.test",AppContext.BaseDirectory,CoreWebView2HostResourceAccessKind.DenyCors);
-                await UserAgentHintsBootstrap.ApplyAsync(child.CoreWebView2,config,onFailure:reason=>{failure=reason;return Task.CompletedTask;});
+                await UserAgentHintsBootstrap.ApplyAsync(child.CoreWebView2,config,onFailure:(reason,_,_)=>{failure=reason;return Task.CompletedTask;});
                 await NavigateAsync(child.CoreWebView2,"https://exception-smoke.test/header-control.html?child");await CheckAsync(child.CoreWebView2,config,baseline,"child");
                 if(exceptions==PrivacyException.WebAudio)
                 {

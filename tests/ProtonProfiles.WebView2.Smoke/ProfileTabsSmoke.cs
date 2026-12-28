@@ -98,7 +98,9 @@ internal static class ProfileTabsSmoke
             host.Current.Add(context);
             var session = (WebView2Session)await engine.StartAsync(new(context, config, 1, paths.UserDataFolder(config.Id), host.Current.Contains), CancellationToken.None);
             host.Sessions.Add(context, session);
-            await Loaded(session.Views[0], new BrowserTabsStore(paths).Load(config.Id)?.Addresses.FirstOrDefault() ?? Home);
+            var loadedTabs = new BrowserTabsStore(paths).Load(config.Id);
+            var activeAddress = loadedTabs is { Addresses.Length: > 0 } ? loadedTabs.Addresses[Math.Clamp(loadedTabs.ActiveIndex, 0, loadedTabs.Addresses.Length - 1)] : Home;
+            await Loaded(session.Views[0], activeAddress);
             return session;
         }
 
@@ -303,15 +305,22 @@ internal static class ProfileTabsSmoke
             if (!snapshot.Addresses.SequenceEqual(new[] { "about:blank", Other + "?saved=1#part", Home }) || snapshot.ActiveIndex != 1)
                 throw new InvalidOperationException("Profile shutdown lost tab order, blank tab, URL fragment or active selection.");
             restored = await StartAsync(profileId: savedId, generation: 2, reputationChecking: false);
+            var restoredUi = host.Tabs[restored.Context];
             RequireReputationChecking(restored, false);
-            await Loaded(restored.Views[1], Other + "?saved=1#part");
-            await Loaded(restored.Views[2], Home);
-            await Until(() => restored.Views[0].CoreWebView2.Source == "about:blank");
-            if (restored.Views.Count != 3 || restored.MainView != restored.Views[1]) throw new InvalidOperationException("Restart failed to restore all tabs or the active selection.");
-            await VerifyFirstScript(restored.Views[2]);
-            await VerifyFirstScript(restored.Views[1]);
-            await VerifyPermissions(restored.Views[1]);
-            Console.WriteLine("PASS: middle-click inactive tab closes without switching; profile restart restores three ordered tabs including blank and URL fragment, active selection and first-script privacy; explicitly closed tabs excluded; last-tab close saves empty session.");
+            if (restored.TabCount != 3 || restoredUi.Count != 3 || restored.Views.Count != 1 || restored.MainView != restored.Views[0])
+                throw new InvalidOperationException("Restart did not keep background tabs deferred or select the active tab.");
+            await Loaded(restored.MainView!, Other + "?saved=1#part");
+            await VerifyFirstScript(restored.MainView!);
+            await VerifyPermissions(restored.MainView!);
+            restoredUi.Select(restored.TabIds[2]);
+            await Until(() => restored.Views.Count == 2 && restored.MainView is not null && !ReferenceEquals(restored.MainView, restored.Views[0]));
+            await Loaded(restored.MainView!, Home);
+            await VerifyFirstScript(restored.MainView!);
+            RequireReputationChecking(restored, false);
+            restoredUi.Select(restored.TabIds[0]);
+            await Until(() => restored.Views.Count == 3 && restored.MainView?.CoreWebView2?.Source == "about:blank");
+            RequireReputationChecking(restored, false);
+            Console.WriteLine("PASS: middle-click inactive tab closes without switching; profile restart restores three ordered tabs lazily (active loaded immediately, background deferred until selected) including blank and URL fragment, active selection and first-script privacy; explicitly closed tabs excluded; last-tab close saves empty session.");
             storageA = await StartAsync(graphics: GraphicsPolicy.RuntimeDefault);
             storageB = await StartAsync(graphics: GraphicsPolicy.RuntimeDefault);
             const string storageScript = """
@@ -688,17 +697,37 @@ internal static class ProfileTabsSmoke
         public CoreWebView2? InitializingCore { get; private set; }
         private WebView2? _initializingView;
         public Host(Window window, string directory) { _directory = directory; window.Content = _root; }
-        public void Attach(GenerationContext context, WebView2 view)
+        public void Attach(GenerationContext context, Guid tabId, WebView2 view)
+        {
+            var tabs = EnsureTabs(context);
+            foreach (var control in Tabs.Values) control.Visibility = control == tabs ? Visibility.Visible : Visibility.Hidden;
+            tabs.Add(tabId, view);
+            HookFixtureView(view);
+        }
+        public void AttachDeferred(GenerationContext context, IReadOnlyList<(Guid Id, string Address)> before, IReadOnlyList<(Guid Id, string Address)> after)
+        {
+            if (Tabs.TryGetValue(context, out var tabs)) tabs.AddDeferred(before, after);
+        }
+        public void BindDeferred(GenerationContext context, Guid tabId, WebView2 view)
+        {
+            if (!Tabs.TryGetValue(context, out var tabs)) return;
+            tabs.BindView(tabId, view);
+            HookFixtureView(view);
+        }
+        private ProfileBrowserTabs EnsureTabs(GenerationContext context)
         {
             if (!Tabs.TryGetValue(context, out var tabs))
             {
                 tabs = new ProfileBrowserTabs(context, Home); Tabs.Add(context, tabs); _root.Children.Add(tabs);
                 tabs.NewTabRequested += async () => { if (Engine is not null && Sessions.TryGetValue(context, out var session)) await Engine.OpenTabAsync(session); };
-                tabs.CloseTabRequested += async closing => { if (Sessions.TryGetValue(context, out var session)) await session.CloseTabAsync(closing); };
-                tabs.TabMoveRequested += (moved, index) => Current.Contains(context) && Sessions.TryGetValue(context, out var session) && session.MoveTab(moved, index);
+                tabs.CloseTabRequested += async closingId => { if (Sessions.TryGetValue(context, out var session)) await session.CloseTabAsync(closingId); };
+                tabs.TabMoveRequested += (movedId, index) => Current.Contains(context) && Sessions.TryGetValue(context, out var session) && session.MoveTab(movedId, index);
+                tabs.ActivateTabRequested += async tabId => Engine is not null && Sessions.TryGetValue(context, out var session) ? await Engine.ActivateDeferredTabAsync(session, tabId) : null;
             }
-            foreach (var control in Tabs.Values) control.Visibility = control == tabs ? Visibility.Visible : Visibility.Hidden;
-            tabs.Add(view);
+            return tabs;
+        }
+        private void HookFixtureView(WebView2 view)
+        {
             view.CoreWebView2InitializationCompleted += (_, e) =>
             {
                 if (!e.IsSuccess) return;
@@ -729,16 +758,17 @@ internal static class ProfileTabsSmoke
                 };
             };
         }
-        public void Detach(GenerationContext context, WebView2 view)
+        public void Detach(GenerationContext context, Guid tabId, WebView2? view)
         {
-            if(ReferenceEquals(_initializingView,view)){InitializingCore=null;_initializingView=null;}
+            if(view is not null && ReferenceEquals(_initializingView,view)){InitializingCore=null;_initializingView=null;}
             if (!Tabs.TryGetValue(context, out var tabs)) return;
-            tabs.Remove(view);
+            tabs.Remove(tabId);
             if (tabs.Count == 0) { _root.Children.Remove(tabs); Tabs.Remove(context); }
         }
         public void TabReady(GenerationContext context, WebView2 view) => Tabs[context].MarkReady(view);
-        public void SelectTab(GenerationContext context, WebView2 view) => Tabs[context].Select(view);
+        public void SelectTab(GenerationContext context, Guid tabId) => Tabs[context].Select(tabId);
         public WebView2? ActiveView(GenerationContext context) => Tabs.GetValueOrDefault(context)?.ActiveView;
+        public Guid? ActiveTabId(GenerationContext context) => Tabs.GetValueOrDefault(context)?.ActiveTabId;
         public Task<UserPermissionAnswer?> AskPermissionAsync(GenerationContext context, string origin, PermissionKindKey kind) => Task.FromResult<UserPermissionAnswer?>(null);
         public void OfferExternalLink(GenerationContext context, string uri) => throw new InvalidOperationException("Web tab unexpectedly offered an external browser.");
         public Task<string?> ChooseDownloadPathAsync(GenerationContext context, string sanitizedFileName, string? initialDirectory) => Task.FromResult<string?>(null);

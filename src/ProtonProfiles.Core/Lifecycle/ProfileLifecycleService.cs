@@ -269,11 +269,17 @@ public sealed class ProfileLifecycleService
         }
 
         slot.Session = session;
-        if (ct.IsCancellationRequested)
+        if (ct.IsCancellationRequested || session.IsClosing)
         {
-            // A cancelled initialization that later completes is disposed, never resurrected (spec §4.6).
+            // A cancelled or fail-closed initialization that later returns is disposed, never promoted to Open (spec §4.6).
             var closed = await ShutdownSessionAsync(slot, session);
-            return new OpenResult(closed.Outcome == CloseOutcome.RecoveryRequired ? OpenOutcome.RecoveryRequired : OpenOutcome.Cancelled, closed.Message);
+            if (ct.IsCancellationRequested)
+                return new OpenResult(closed.Outcome == CloseOutcome.RecoveryRequired ? OpenOutcome.RecoveryRequired : OpenOutcome.Cancelled, closed.Message);
+            var reason = session.FailureReason ?? "Запуск профиля остановлен.";
+            Update(slot, state => state with { LastError = closed.Outcome == CloseOutcome.RecoveryRequired
+                ? reason + " " + state.LastError : reason });
+            return new OpenResult(closed.Outcome == CloseOutcome.RecoveryRequired ? OpenOutcome.RecoveryRequired : OpenOutcome.Failed,
+                closed.Outcome == CloseOutcome.RecoveryRequired ? reason + " " + closed.Message : reason);
         }
 
         var now = _time.GetUtcNow();

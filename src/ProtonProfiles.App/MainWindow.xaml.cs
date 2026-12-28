@@ -687,7 +687,26 @@ public partial class MainWindow : Window, IBrowserViewHost
 
     // ---------------- IBrowserViewHost ----------------
 
-    void IBrowserViewHost.Attach(GenerationContext context, WebView2 view)
+    void IBrowserViewHost.Attach(GenerationContext context, Guid tabId, WebView2 view)
+    {
+        var tabs = EnsureTabs(context);
+        tabs.Add(tabId, view);
+        UpdateSelectedPanel();
+    }
+
+    void IBrowserViewHost.AttachDeferred(GenerationContext context, IReadOnlyList<(Guid Id, string Address)> before, IReadOnlyList<(Guid Id, string Address)> after)
+    {
+        if (_views.TryGetValue(context.ProfileId, out var tabs) && tabs.Context == context)
+            tabs.AddDeferred(before, after);
+    }
+
+    void IBrowserViewHost.BindDeferred(GenerationContext context, Guid tabId, WebView2 view)
+    {
+        if (_views.TryGetValue(context.ProfileId, out var tabs) && tabs.Context == context)
+            tabs.BindView(tabId, view);
+    }
+
+    private ProfileBrowserTabs EnsureTabs(GenerationContext context)
     {
         if (!_views.TryGetValue(context.ProfileId, out var tabs))
         {
@@ -696,30 +715,34 @@ public partial class MainWindow : Window, IBrowserViewHost
             _views.Add(context.ProfileId, tabs);
             BrowserArea.Children.Add(tabs);
             var owner = tabs;
-            tabs.TabMoveRequested += (moved, index) => _lifecycle.IsCurrentGeneration(context)
-                && _lifecycle.GetSession(context.ProfileId) is WebView2Session session && session.MoveTab(moved, index);
+            tabs.TabMoveRequested += (movedId, index) => _lifecycle.IsCurrentGeneration(context)
+                && _lifecycle.GetSession(context.ProfileId) is WebView2Session session && session.MoveTab(movedId, index);
             tabs.NewTabRequested += async () =>
             {
                 if (_engine is null || !_lifecycle.IsCurrentGeneration(context) || _lifecycle.GetSession(context.ProfileId) is not WebView2Session session) return;
                 var opened = await _engine.OpenTabAsync(session);
                 if (opened is not null && owner.ActiveView == opened) owner.FocusAddress();
             };
-            tabs.CloseTabRequested += async closed =>
+            tabs.CloseTabRequested += async closedId =>
             {
                 if (_lifecycle.IsCurrentGeneration(context) && _lifecycle.GetSession(context.ProfileId) is WebView2Session session)
-                    await session.CloseTabAsync(closed);
+                    await session.CloseTabAsync(closedId);
+            };
+            tabs.ActivateTabRequested += async tabId =>
+            {
+                if (_engine is null || !_lifecycle.IsCurrentGeneration(context) || _lifecycle.GetSession(context.ProfileId) is not WebView2Session session) return null;
+                return await _engine.ActivateDeferredTabAsync(session, tabId);
             };
         }
         if (tabs.Context != context) throw new InvalidOperationException("Предыдущее поколение вкладок ещё не закрыто.");
-        tabs.Add(view);
-        UpdateSelectedPanel();
+        return tabs;
     }
 
-    void IBrowserViewHost.Detach(GenerationContext context, WebView2 view)
+    void IBrowserViewHost.Detach(GenerationContext context, Guid tabId, WebView2? view)
     {
         if (_views.TryGetValue(context.ProfileId, out var tabs) && tabs.Context == context)
         {
-            tabs.Remove(view);
+            tabs.Remove(tabId);
             if (tabs.Count == 0)
             {
                 BrowserArea.Children.Remove(tabs);
@@ -739,9 +762,12 @@ public partial class MainWindow : Window, IBrowserViewHost
     WebView2? IBrowserViewHost.ActiveView(GenerationContext context) =>
         _views.TryGetValue(context.ProfileId, out var tabs) && tabs.Context == context ? tabs.ActiveView : null;
 
-    void IBrowserViewHost.SelectTab(GenerationContext context, WebView2 view)
+    Guid? IBrowserViewHost.ActiveTabId(GenerationContext context) =>
+        _views.TryGetValue(context.ProfileId, out var tabs) && tabs.Context == context ? tabs.ActiveTabId : null;
+
+    void IBrowserViewHost.SelectTab(GenerationContext context, Guid tabId)
     {
-        if (_views.TryGetValue(context.ProfileId, out var tabs) && tabs.Context == context) tabs.Select(view);
+        if (_views.TryGetValue(context.ProfileId, out var tabs) && tabs.Context == context) tabs.Select(tabId);
     }
 
     private static string NavigationHome(ProfileConfig config) => new NavigationPolicy().ForProfile(config).StartUri.AbsoluteUri;
